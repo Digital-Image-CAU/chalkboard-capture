@@ -69,7 +69,7 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 3 passed, 6 skipped (not implemented yet)
+pytest                             # 8 passed, 5 skipped (not implemented yet)
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
@@ -293,20 +293,20 @@ Each stage is demonstrable alone, as in the incremental plan. Imports happen ins
 | --- | --- | --- | --- |
 | `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `show` | Architecture |
 | `__main__.py` | — | `slides`, `board`, `video` sub-commands | Architecture |
-| `core/color.py` | `rgb_to_gray`, `invert` | — | Board / illumination |
+| `core/color.py` | — | `rgb_to_gray`, `invert` | Board / illumination |
 | `core/filters.py` | `integral_image`, `box_mean`, `gaussian_kernel1d`, `convolve2d`, `separable_filter`, `gaussian_blur` | `pad` | Board / illumination |
 | `core/histogram.py` | `histogram`, `otsu_threshold`, `stretch` | — | Board / illumination |
 | `core/geometry.py` | `order_corners`, `find_homography`, `warp_perspective` | — | Board / illumination |
 | `core/morphology.py` | `erode`, `dilate` | `opening`, `closing` | Instructor mask |
 | `core/components.py` | `label` | `areas`, `remove_small`, `keep_largest`, `fill_holes` | Instructor mask |
-| `slides/detect.py` | `frame_difference`, `annotation_mask`, `extract_slides` | `Slide` | Architecture / Stage 1 |
+| `slides/detect.py` | — | `extract_slides`, `changed_ratio`, `frame_difference`, `annotation_mask`, `slide_changes` | Architecture / Stage 1 |
 | `board/enhance.py` | `is_chalkboard`, `estimate_background`, `normalize_illumination`, `adaptive_threshold`, `enhance_board` | — | Board / illumination |
 | `board/rectify.py` | `detect_board`, `rectify` | — | Board / illumination |
 | `video/mask.py` | `median_background`, `difference_mask`, `clean_mask`, `InstructorMasker.__call__` | `InstructorMasker.__init__` | Instructor mask |
 | `video/accumulate.py` | `BoardAccumulator.update` | `recovered_ratio` | Architecture / Stage 1 |
 | `video/keyframes.py` | `content_change`, `select_keyframes` | — | Architecture / Stage 1 |
 | `video/pipeline.py` | — | `board_states`, `process_video` | Architecture |
-| `eval/metrics.py` | `ssim`, `slide_change_pr` | `psnr`, `recovered_area` | Data / evaluation |
+| `eval/metrics.py` | `ssim` | `psnr`, `recovered_area`, `slide_change_pr` | Data / evaluation |
 | `baseline/segment.py` | `PersonSegmenter.__call__` | `PersonSegmenter.__init__` | Data / evaluation |
 
 ---
@@ -332,7 +332,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **3 passed, 6 skipped.** Add a test for every primitive you write.
+Current result: **8 passed, 5 skipped.** (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
@@ -396,7 +396,8 @@ Git workflow:
 
 - [ ] Data collection for the three stages
 - [ ] `core/` primitives: filters, color, histogram (board) · morphology, components (mask)
-- [ ] Stage 1: `extract_slides` (MVP, this week)
+- [x] Stage 1: `extract_slides` — 13/13 slides on the first real recording (16 min), ~20 s of processing
+- [ ] Stage 1: verify the ground truth by hand, record more test videos
 - [ ] Stage 2: illumination normalization and adaptive threshold, then board detection and rectification
 - [ ] Stage 3: instructor mask, accumulation, keyframes
 - [ ] Synthetic test video with ground-truth masks
