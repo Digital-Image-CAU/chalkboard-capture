@@ -70,7 +70,7 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 9 passed, 5 skipped (not implemented yet)
+pytest                             # 11 passed, 5 skipped (not implemented yet)
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
@@ -82,6 +82,36 @@ python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video
 ```
 
 `-e` installs the package in *editable* mode: your changes are picked up without reinstalling.
+
+### Web app
+
+A small website wraps Stage 1: upload a video, follow the progress, get the slides and one PDF.
+
+```bash
+pip install -e ".[dev,web]"
+uvicorn web.app:app --reload          # http://127.0.0.1:8000, no password locally
+```
+
+```
+browser ──upload──► FastAPI (web/app.py) ──► background job: extract_slides
+   ▲                    │                       (one job at a time)
+   ├── progress ◄───────┤  GET /api/jobs/{id}
+   └── PNG / PDF ◄──────┘  GET /api/jobs/{id}/slides.pdf, /slides/{k}.png
+```
+
+- `web/app.py`: upload (streamed to disk, size limit), job queue in a single worker thread, progress from the frame index, results, HTTP Basic password, automatic clean-up.
+- `web/static/index.html`: one page, no framework (drag & drop, upload and processing progress, slide grid, PDF download, light/dark). A job survives a page refresh (`#job=<id>` in the URL).
+- **Privacy:** the uploaded video is deleted as soon as it is processed; results are deleted after `RETENTION_HOURS`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_PASSWORD` | empty (no password) | if set, the whole site asks for it (any user name) |
+| `DATA_DIR` | `outputs/web` (`/data` in Docker) | where jobs are stored |
+| `RETENTION_HOURS` | `6` | results older than this are deleted |
+| `MAX_UPLOAD_MB` | `2000` | maximum video size |
+
+**Deployment (Coolify).** The root `Dockerfile` builds the image (Python 3.12, `opencv-python-headless`, non-root user, port 8000).
+In Coolify: Private Repository (GitHub App) → this repo → build pack *Dockerfile* → port `8000` → domain → persistent storage mounted on `/data` → `APP_PASSWORD` → Deploy. `GET /health` answers without password for health checks.
 
 ---
 
@@ -117,6 +147,8 @@ chalkboard-capture/
 │   └── baseline/segment.py  PyTorch person segmentation (same interface as the classical mask)
 ├── tests/                   pytest; OpenCV allowed here as a reference implementation
 ├── experiments/             free zone for personal prototypes (never imported by the package)
+├── web/                     website: FastAPI app (app.py) + one HTML page (static/index.html)
+├── Dockerfile               image of the website, deployed with Coolify
 └── data/                    NOT in git — videos and photos live on the shared Drive
 ```
 
@@ -358,7 +390,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **9 passed, 5 skipped.** (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
+Current result: **11 passed, 5 skipped.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
@@ -424,6 +456,8 @@ Git workflow:
 - [ ] `core/` primitives: filters, color, histogram (board) · morphology, components (mask)
 - [x] Stage 1: `extract_slides` — 13/13 slides on the first real recording (16 min), ~20 s of processing
 - [ ] Stage 1: verify the ground truth by hand, record more test videos
+- [x] Website for Stage 1 (upload → slides + PDF), Dockerfile for Coolify
+- [ ] Deploy the website on Coolify
 - [ ] Stage 2: illumination normalization and adaptive threshold, then board detection and rectification
 - [ ] Stage 3: instructor mask, accumulation, keyframes
 - [ ] Synthetic test video with ground-truth masks
