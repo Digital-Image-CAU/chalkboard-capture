@@ -4,9 +4,10 @@
 
 Remove the instructor from lecture recordings and turn board content into clean, readable slides.
 
-> **Status (Nov 10, 2026): architecture in place, algorithms not implemented yet.**
-> The package structure, I/O, CLI, Stage 3 pipeline glue and the function signatures are done.
-> Every algorithm is a documented stub (`raise NotImplementedError`) waiting for its owner.
+> **Status (Nov 10, 2026): architecture in place, Stage 1 working.**
+> Stage 1 extracts the 13 slides of a 16-minute real recording (PNG + one PDF) in about 20 s.
+> Stages 2 and 3: the structure, I/O, CLI, pipeline glue and function signatures are done;
+> their algorithms are documented stubs (`raise NotImplementedError`) waiting for their owners.
 > See [Progress](#progress) for the exact list.
 
 ---
@@ -75,7 +76,7 @@ pytest                             # 9 passed, 5 skipped (not implemented yet)
 Command-line usage (each command works as soon as its stage is implemented):
 
 ```bash
-python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step 5]
+python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step N] [--threshold 0.03] [--min-duration 2]
 python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize]
 python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--baseline]
 ```
@@ -164,16 +165,41 @@ Reading and writing files happens only at the two ends (`io.py` and `__main__.py
 
 ```mermaid
 flowchart LR
-    V["video"] --> F["io.iter_frames<br/>(index, frame)"]
-    F --> D["frame_difference<br/>between consecutive frames"]
-    D --> C{"large change?"}
-    C -- "no: annotation,<br/>small area" --> F
-    C -- "yes: new slide" --> K["keep last frame<br/>of previous slide"]
-    K --> O["Slide(start, end, image)<br/>→ slide_000_f123.png + slides.pdf"]
+    V["video"] --> F["io.iter_frames<br/>one frame every 0.5 s"]
+    F --> G["downscale x4 + gray"]
+    G --> D["changed_ratio<br/>vs previous sample"]
+    D --> C{"> 3 %?"}
+    C -- "no: annotation<br/>or cursor" --> E["extend current segment"]
+    C -- "yes" --> N["start new segment"]
+    E --> CL["clean-up"]
+    N --> CL
+    CL --> O["one Slide per segment<br/>(its last frame)<br/>→ PNG + slides.pdf"]
 ```
 
-- A slide change modifies most of the image; an annotation modifies only a small area, so a single threshold on the frame difference separates them.
-- `annotation_mask` compares a frame with the first, clean frame of the slide to isolate the annotations.
+**Change score.** `changed_ratio` = fraction of pixels whose gray level changed by more than 0.1 since the previous sample. It is more robust than the mean difference: a few dark pen strokes barely move it, a new slide moves it a lot. Comparing with the *previous sample* (not with the start of the slide) means annotations that accumulate over minutes never add up to a false change.
+
+**Measured on the first real recording** (16 min of annotated slides, `experiments/stage1/diff_signal.py`):
+
+| Event | Changed pixels between two samples 0.5 s apart |
+| --- | --- |
+| Pen strokes, cursor, compression noise | ≤ 0.2 % |
+| Slide change (even between two slides with the same header) | 11 % – 100 % |
+
+The 3 % threshold sits in a very wide gap, so the result is not sensitive to its exact value.
+
+**Clean-up.** Real recordings contain traps that a threshold alone turns into fake slides. The segments are cleaned in order:
+
+| Trap (seen in the recording) | Handling |
+| --- | --- |
+| Black transition frames before the last slide | Blank segments (very low standard deviation) are dropped. |
+| A single corrupted frame (codec glitch) in the middle of a slide | The segment after it shows the same slide as before: it is merged back into that slide, even if short, so the last annotations are kept. |
+| Short segments showing something new (glitch, slides skipped quickly) | Dropped if shorter than `--min-duration` (2 s). |
+
+**Output.** For each slide, its last sampled frame (all annotations done), written as `slide_<k>_f<frame>.png` and gathered in `slides.pdf` (`io.write_pdf`: JPEG pages in a minimal hand-written PDF, no extra dependency). The CLI derives the sampling step (0.5 s) and the minimum duration from the video fps.
+
+**Result:** 13/13 slides, the glitch and the black frames removed, ~20 s of processing for 16 min of video. The ground truth (`data/slides/test_image_processing.txt`, 12 slide changes) still has to be checked by hand: it was drafted from the same signal, so the current precision/recall of 1.0 against it proves nothing yet.
+
+`annotation_mask` (difference with the first, clean frame of a slide) is available but not used yet.
 
 ### Stage 2 — Single board image
 
@@ -362,7 +388,7 @@ Recording rules:
 
 | Role | Now | Files |
 | --- | --- | --- |
-| **Architecture → Stage 1 → accumulation & keyframes** | Repository structure (done), then Stage 1 MVP | `io.py`, `__main__.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` |
+| **Architecture → Stage 1 → accumulation & keyframes** | Repository structure (done), Stage 1 (done), next: accumulation and keyframes | `io.py`, `__main__.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` |
 | **Data → evaluation & baseline** | Collect slide recordings, board photos, lecture videos + references | `data/`, `eval/`, `baseline/` |
 | **Board / illumination (Stage 2)** | Illumination normalization + adaptive threshold | `core/color.py`, `core/filters.py`, `core/histogram.py`, `core/geometry.py`, `board/` |
 | **Instructor mask** | Background model, frame difference, mask cleaning | `core/morphology.py`, `core/components.py`, `video/mask.py` |
