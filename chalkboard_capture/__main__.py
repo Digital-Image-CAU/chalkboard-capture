@@ -26,7 +26,12 @@ def cmd_slides(args: argparse.Namespace) -> None:
     for k, s in enumerate(slides):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{s.end}.png", s.image)
         print(f"slide {k:3d}: frames {s.start:6d}-{s.end:6d}  ({s.start / fps:7.1f}s - {s.end / fps:7.1f}s)")
-    print(f"{len(slides)} slides written to {args.output}")
+    if slides:
+        pdf = Path(args.output) / "slides.pdf"
+        io.write_pdf(pdf, (s.image for s in slides))
+        print(f"{len(slides)} slides written to {args.output} (PNG + {pdf.name})")
+    else:
+        print("no slide found")
 
 
 def cmd_board(args: argparse.Namespace) -> None:
@@ -48,7 +53,9 @@ def cmd_video(args: argparse.Namespace) -> None:
     keyframes = process_video(io.iter_frames(args.input, step=args.step), mask_fn=mask_fn)
     for k, (idx, img) in enumerate(keyframes):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{idx}.png", img)
-    print(f"{len(keyframes)} slides written to {args.output}")
+    if keyframes:
+        io.write_pdf(Path(args.output) / "slides.pdf", (img for _, img in keyframes))
+    print(f"{len(keyframes)} slides written to {args.output} (PNG + slides.pdf)")
 
 
 def main(argv: list[str] | None = None) -> None:

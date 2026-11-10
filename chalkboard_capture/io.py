@@ -124,6 +124,59 @@ def write_video(path: str | Path, frames: Iterable[np.ndarray], fps: float) -> N
             writer.release()
 
 
+def write_pdf(path: str | Path, images: Iterable[np.ndarray], quality: int = 92, dpi: float = 96.0) -> int:
+    """Write images to a PDF, one image per page (page size = image size at `dpi`).
+
+    Each image is JPEG-encoded and embedded as-is (DCTDecode): no extra dependency.
+    Returns the number of pages.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pages = []
+    for img in images:
+        ok, jpg = cv2.imencode(".jpg", _to_uint8_bgr(img), [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise OSError("JPEG encoding failed")
+        h, w = img.shape[:2]
+        pages.append((jpg.tobytes(), w, h, img.ndim == 3))
+    if not pages:
+        raise ValueError("no image to write")
+
+    # Object numbers: 1 catalog, 2 page tree, then 3 objects per page (page, image, content).
+    objects: list[bytes] = []
+    kids = " ".join(f"{3 + 3 * k} 0 R" for k in range(len(pages)))
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode())
+    scale = 72.0 / dpi
+    for k, (jpg, w, h, color) in enumerate(pages):
+        page_id, img_id, content_id = 3 + 3 * k, 4 + 3 * k, 5 + 3 * k
+        pw, ph = w * scale, h * scale
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] "
+            f"/Resources << /XObject << /Im0 {img_id} 0 R >> >> /Contents {content_id} 0 R >>".encode()
+        )
+        colorspace = "/DeviceRGB" if color else "/DeviceGray"
+        objects.append(
+            f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {colorspace} "
+            f"/BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpg)} >>\nstream\n".encode()
+            + jpg + b"\nendstream"
+        )
+        draw = f"q {pw:.2f} 0 0 {ph:.2f} 0 0 cm /Im0 Do Q".encode()
+        objects.append(b"<< /Length %d >>\nstream\n" % len(draw) + draw + b"\nendstream")
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for num, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % num + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % off for off in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.write_bytes(bytes(out))
+    return len(pages)
+
+
 def show(img: np.ndarray, title: str = "image", wait: int = 0) -> int:
     """Display an image (debug helper). Returns the pressed key code."""
     cv2.imshow(title, _to_uint8_bgr(img))

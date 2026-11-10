@@ -69,7 +69,7 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 8 passed, 5 skipped (not implemented yet)
+pytest                             # 9 passed, 5 skipped (not implemented yet)
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
@@ -169,7 +169,7 @@ flowchart LR
     D --> C{"large change?"}
     C -- "no: annotation,<br/>small area" --> F
     C -- "yes: new slide" --> K["keep last frame<br/>of previous slide"]
-    K --> O["Slide(start, end, image)<br/>→ slide_000_f123.png"]
+    K --> O["Slide(start, end, image)<br/>→ slide_000_f123.png + slides.pdf"]
 ```
 
 - A slide change modifies most of the image; an annotation modifies only a small area, so a single threshold on the frame difference separates them.
@@ -291,7 +291,7 @@ Each stage is demonstrable alone, as in the incremental plan. Imports happen ins
 
 | Module | To implement | Already implemented | Owner |
 | --- | --- | --- | --- |
-| `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `show` | Architecture |
+| `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `write_pdf`, `show` | Architecture |
 | `__main__.py` | — | `slides`, `board`, `video` sub-commands | Architecture |
 | `core/color.py` | — | `rgb_to_gray`, `invert` | Board / illumination |
 | `core/filters.py` | `integral_image`, `box_mean`, `gaussian_kernel1d`, `convolve2d`, `separable_filter`, `gaussian_blur` | `pad` | Board / illumination |
@@ -332,7 +332,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **8 passed, 5 skipped.** (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
+Current result: **9 passed, 5 skipped.** (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
