@@ -1,17 +1,416 @@
 # Chalkboard Note Capture
 
-Digital Image Processing — Team Project 02 (Chung-Ang University, 2026)
+**Digital Image Processing — Team Project 02 · Chung-Ang University · Fall 2026**
 
-Remove the instructor from lecture recordings and turn board content into clean slides.
+Remove the instructor from lecture recordings and turn board content into clean, readable slides.
 
-## Stages
+> **Status (Nov 10, 2026): architecture in place, algorithms not implemented yet.**
+> The package structure, I/O, CLI, Stage 3 pipeline glue and the function signatures are done.
+> Every algorithm is a documented stub (`raise NotImplementedError`) waiting for its owner.
+> See [Progress](#progress) for the exact list.
 
-1. **Annotated slides (MVP)** — detect slide changes in a recording of annotated slides and export the final annotated state of each slide.
-2. **Single board image** — board detection, perspective correction, illumination normalization and adaptive thresholding on a photo of a board.
-3. **Video with the instructor** — instructor mask, masked background accumulation and keyframe extraction to recover the full board.
+---
 
-A pretrained person-segmentation model serves as a neural-network baseline for comparison.
+## Contents
 
-## Tech
+1. [The problem](#the-problem)
+2. [The three stages](#the-three-stages)
+3. [Quick start](#quick-start)
+4. [Architecture](#architecture)
+5. [Data flow per stage](#data-flow-per-stage)
+6. [Conventions](#conventions)
+7. [Design decisions](#design-decisions)
+8. [Module reference](#module-reference)
+9. [Tests](#tests)
+10. [Data](#data)
+11. [Team and workflow](#team-and-workflow)
+12. [Progress](#progress)
+13. [Timeline](#timeline)
 
-Python + NumPy. The image processing algorithms are implemented by the team. OpenCV is used for image/video I/O only. PyTorch is used for the baseline only.
+---
+
+## The problem
+
+When a lecture is recorded, the instructor always hides part of the board. A one-hour video is also slow to review, and phone photos of a board suffer from perspective distortion, uneven lighting, glare and faint chalk.
+
+This tool takes a recording (or a photo) and produces **one clean image per board state**, with the instructor removed.
+
+Constraints from the course:
+
+- **Classical image processing implemented by the team** (Python + NumPy).
+- **OpenCV is used for image/video input and output only.**
+- PyTorch is used only for a **neural-network baseline**, which we compare against our classical instructor mask.
+
+---
+
+## The three stages
+
+The system is built in three stages of increasing difficulty. Each stage is usable and demonstrable on its own.
+
+| Stage | Input | Output | Main techniques |
+| --- | --- | --- | --- |
+| **1 — Annotated slides (MVP)** | Screen recording of slides annotated live | One image per slide, in its final annotated state | Frame differencing, slide-change detection, keyframes |
+| **2 — Single board image** | Photo of a board, nobody in front | Clean, high-contrast, rectified board | Illumination normalization, adaptive threshold, morphology, perspective correction |
+| **3 — Video with the instructor** | Tripod video, instructor moving in front of the board | Sequence of clean slides without the instructor | Instructor mask, masked background accumulation, keyframes, Stage 2 enhancement |
+
+---
+
+## Quick start
+
+```bash
+git clone git@github.com:Digital-Image-CAU/chalkboard-capture.git
+cd chalkboard-capture
+
+# Create a virtual environment (either one)
+python -m venv .venv && source .venv/bin/activate
+# or, if python3-venv is missing on your system:
+uv venv && source .venv/bin/activate
+
+pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
+pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
+
+pytest                             # 3 passed, 6 skipped (not implemented yet)
+```
+
+Command-line usage (each command works as soon as its stage is implemented):
+
+```bash
+python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step 5]
+python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize]
+python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--baseline]
+```
+
+`-e` installs the package in *editable* mode: your changes are picked up without reinstalling.
+
+---
+
+## Architecture
+
+### Repository layout
+
+```
+chalkboard-capture/
+├── pyproject.toml           dependencies: numpy, opencv-python | extras: dev (pytest), baseline (torch)
+├── README.md                this file
+├── CONTRIBUTING.md          conventions, rules, owners, git workflow
+├── chalkboard_capture/
+│   ├── __main__.py          command-line interface (slides | board | video)
+│   ├── io.py                image/video I/O — the ONLY file that imports cv2
+│   ├── core/                shared primitives, pure NumPy, written once
+│   │   ├── color.py           rgb_to_gray, invert
+│   │   ├── filters.py         pad, integral_image, box_mean, convolve2d, gaussian_blur
+│   │   ├── histogram.py       histogram, otsu_threshold, stretch
+│   │   ├── morphology.py      erode, dilate, opening, closing
+│   │   ├── components.py      label, remove_small, keep_largest, fill_holes
+│   │   └── geometry.py        order_corners, find_homography, warp_perspective
+│   ├── slides/detect.py     Stage 1: slide changes and keyframes
+│   ├── board/
+│   │   ├── enhance.py         Stage 2: illumination normalization, stroke extraction
+│   │   └── rectify.py         Stage 2: board detection, perspective correction
+│   ├── video/
+│   │   ├── mask.py            Stage 3: classical instructor mask
+│   │   ├── accumulate.py      Stage 3: masked background accumulation
+│   │   ├── keyframes.py       Stage 3: board-state changes
+│   │   └── pipeline.py        Stage 3: glue (mask → accumulate → keyframes → enhance)
+│   ├── eval/metrics.py      PSNR, SSIM, recovered area, slide-change precision/recall
+│   └── baseline/segment.py  PyTorch person segmentation (same interface as the classical mask)
+├── tests/                   pytest; OpenCV allowed here as a reference implementation
+├── experiments/             free zone for personal prototypes (never imported by the package)
+└── data/                    NOT in git — videos and photos live on the shared Drive
+```
+
+### Dependency graph
+
+Dependencies always point **downwards**. `core/` knows nothing about the stages, and the stages do not know each other, except Stage 3 which reuses the Stage 2 enhancement (as planned).
+
+```mermaid
+flowchart TD
+    CLI["__main__.py<br/>command-line interface"]
+    IO["io.py<br/>the only cv2 import"]
+    S1["slides/<br/>Stage 1"]
+    S2["board/<br/>Stage 2"]
+    PIPE["video/pipeline.py<br/>Stage 3 glue"]
+    MASK["video/mask.py<br/>classical mask"]
+    BASE["baseline/segment.py<br/>PyTorch mask"]
+    ACC["video/accumulate.py"]
+    KEY["video/keyframes.py"]
+    EVAL["eval/metrics.py"]
+    CORE["core/<br/>color · filters · histogram · morphology · components · geometry"]
+
+    CLI --> IO
+    CLI --> S1
+    CLI --> S2
+    CLI --> PIPE
+    CLI -. "--baseline" .-> BASE
+    PIPE --> MASK
+    PIPE --> ACC
+    PIPE --> KEY
+    PIPE --> S2
+    S1 --> CORE
+    S2 --> CORE
+    MASK --> CORE
+    ACC --> CORE
+    KEY --> CORE
+    EVAL --> CORE
+```
+
+Reading and writing files happens only at the two ends (`io.py` and `__main__.py`). Everything in between takes and returns NumPy arrays.
+
+---
+
+## Data flow per stage
+
+### Stage 1 — Annotated slides
+
+```mermaid
+flowchart LR
+    V["video"] --> F["io.iter_frames<br/>(index, frame)"]
+    F --> D["frame_difference<br/>between consecutive frames"]
+    D --> C{"large change?"}
+    C -- "no: annotation,<br/>small area" --> F
+    C -- "yes: new slide" --> K["keep last frame<br/>of previous slide"]
+    K --> O["Slide(start, end, image)<br/>→ slide_000_f123.png"]
+```
+
+- A slide change modifies most of the image; an annotation modifies only a small area, so a single threshold on the frame difference separates them.
+- `annotation_mask` compares a frame with the first, clean frame of the slide to isolate the annotations.
+
+### Stage 2 — Single board image
+
+```mermaid
+flowchart LR
+    I["board photo RGB"] --> G["rgb_to_gray"]
+    G --> Q{"chalkboard?"}
+    Q -- "yes" --> INV["invert<br/>(bright chalk → dark ink)"]
+    Q -- "no" --> L
+    INV --> L["estimate_background<br/>closing + Gaussian blur"]
+    L --> N["normalize_illumination<br/>gray / background"]
+    N --> S["stretch<br/>contrast"]
+    S --> B{"binarize?"}
+    B -- "no" --> OUT["clean gray board"]
+    B -- "yes" --> T["adaptive_threshold<br/>local mean − c"] --> R["remove_small"] --> OUT
+```
+
+The image is modeled as **image = illumination × board**. Illumination varies slowly (shadows, glare), strokes are thin. A morphological closing larger than the stroke width erases the strokes and leaves the illumination; dividing by it flattens the background to ≈ 1. Board detection and perspective correction (`board/rectify.py`) come after enhancement works.
+
+### Stage 3 — Video with the instructor
+
+```mermaid
+flowchart LR
+    F["io.iter_frames"] --> M["mask_fn(frame)<br/>InstructorMasker or PersonSegmenter"]
+    F --> A
+    M -- "bool mask<br/>True = instructor" --> A["BoardAccumulator.update<br/>copy pixels where mask is False"]
+    A -- "board, known" --> K["select_keyframes<br/>new writing / erasing"]
+    K --> E["enhance_board<br/>(Stage 2)"]
+    E --> O["slide_000_f456.png ..."]
+```
+
+**Classical instructor mask** (`video/mask.py`):
+
+```
+frames ──► temporal median over N sampled frames ──► background B
+frame t ─┬─► |frame − B| > T ─────────┐
+         └─► |frame − prev| > T ──────┴─► union ─► opening ─► closing ─► remove small components ─► fill holes ─► safety dilation ─► mask
+```
+
+| Step | Why |
+| --- | --- |
+| Temporal median | The instructor covers a given pixel less than half of the time, so the median is the board, even if the instructor stands still for a while. |
+| Frame difference | Catches fast movement the median has not absorbed yet. |
+| Opening (small) | Removes noise and **thin chalk strokes**: new writing also differs from the background, but it is thin. |
+| Closing (large) | Fills holes inside the body (clothes the same color as the board). |
+| Remove small components | The instructor is one big blob; everything else is noise. |
+| Safety dilation | **Too big is better than too small**: an over-masked pixel is recovered later, an under-masked one leaves a "ghost" of the instructor in the reconstruction. |
+
+**Accumulation:** `BoardAccumulator` keeps the reconstructed `board` and a `known` mask (pixels seen at least once without the instructor). When the instructor moves, hidden content is revealed and copied in. `known` gives the *recovered area* metric and lets us mark never-seen regions instead of guessing them.
+
+If the instructor leaves the board at some point, the whole board is recovered at once: one pipeline covers both situations.
+
+---
+
+## Conventions
+
+| Thing | Format |
+| --- | --- |
+| Image | `np.float32`, values in **[0, 1]** |
+| Color image | **RGB**, shape `(H, W, 3)` — BGR exists only inside `io.py` |
+| Gray image | shape `(H, W)` |
+| Mask | `bool (H, W)`, `True` = instructor (or stroke, for board masks) |
+| Board output (Stage 2) | always **dark strokes on a white background** |
+| Points | `(x, y)` float arrays |
+| Video frames | `(frame_index, frame)` tuples, from `io.iter_frames` |
+| Filter borders | `reflect` padding (same as OpenCV `BORDER_REFLECT_101`) |
+| Morphology | square structuring element of odd `size`, edge-replicated borders |
+
+Rules:
+
+- `cv2` is imported **only** in `chalkboard_capture/io.py`. Check with `grep -r "import cv2" chalkboard_capture/`.
+- Algorithms take **arrays**, never file paths.
+- **No Python loop over pixels.** Vectorize: loop over kernel offsets and add shifted slices, use `cumsum` for integral images. (Exception: connected-component labeling, run on a downscaled mask.)
+- A primitive is written **once**, in `core/`, by its owner.
+
+---
+
+## Design decisions
+
+**Installable package (`pyproject.toml`, `pip install -e .`).**
+`import chalkboard_capture` works from tests, experiments and the CLI without `sys.path` hacks, and one command installs the same dependencies for everyone. PyTorch is an optional extra so that nobody needs a 2 GB download to work on filters.
+
+**A single I/O module.**
+The course allows OpenCV only for I/O, and isolating it makes that rule trivial to check. It also removes the two most common bugs in one place: BGR/RGB confusion, and `uint8` overflow (`10 − 20 = 246` in `uint8`, which silently breaks any frame difference or division by a background). With float images in [0, 1], thresholds mean the same thing in every module (`0.1` = 10 % of the range).
+
+**Frames are streamed, never loaded all at once.**
+One minute of 1080p at 30 fps is 1 800 frames of ~25 MB each in float32, about 45 GB. `iter_frames` is a generator, and skipped frames (`step`) are grabbed without being decoded. The Stage 3 pipeline is a chain of generators, so memory stays constant whatever the video length.
+
+**Algorithms take arrays, not paths.**
+They can be tested with synthetic arrays and reused: Stage 3 calls the Stage 2 `enhance_board` on an in-memory board.
+
+**`core/` separated from the stages, one owner per file.**
+The primitives are shared by several stages; without a single owner we would end up with four convolutions and four sets of bugs. One owner per file also means two people almost never edit the same file, so almost no git conflicts.
+
+**Stubs instead of empty files.**
+Each signature and docstring is a contract: input, output, format and expected algorithm. Code can call a function before it exists, and when it is implemented everything plugs in. Unfinished functions `raise NotImplementedError` (a loud failure, not a silent `None`), and their tests are reported as *skipped*: the suite stays green and the skipped count is a progress indicator.
+
+**Compositions already implemented.**
+`opening`, `closing`, `remove_small`, `keep_largest` and `fill_holes` only combine `erode`, `dilate` and `label`. They are written already, so the real to-do list is reduced to the base primitives.
+
+**The mask is a callable object.**
+The classical mask needs memory (frames for the median, previous frame), hence a class, but the pipeline only sees a function `frame → bool mask`. `PersonSegmenter` (the PyTorch baseline) has **exactly the same interface**, so the baseline comparison is fair: same pipeline, same accumulation, same metrics, only the mask changes (`--baseline`).
+
+**Accumulator updated in place.**
+It avoids copying ~25 MB per frame. Consequence: whoever keeps a board (e.g. `select_keyframes`) must store a copy.
+
+**One CLI sub-command per stage, with lazy imports.**
+Each stage is demonstrable alone, as in the incremental plan. Imports happen inside each command, so a broken stage does not break the others and torch is only loaded with `--baseline`.
+
+**Not included on purpose:** CI, YAML configuration, GUI, class hierarchies. For a four-week project, plain NumPy functions with default parameters are enough.
+
+---
+
+## Module reference
+
+| Module | To implement | Already implemented | Owner |
+| --- | --- | --- | --- |
+| `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `show` | Architecture |
+| `__main__.py` | — | `slides`, `board`, `video` sub-commands | Architecture |
+| `core/color.py` | `rgb_to_gray`, `invert` | — | Board / illumination |
+| `core/filters.py` | `integral_image`, `box_mean`, `gaussian_kernel1d`, `convolve2d`, `separable_filter`, `gaussian_blur` | `pad` | Board / illumination |
+| `core/histogram.py` | `histogram`, `otsu_threshold`, `stretch` | — | Board / illumination |
+| `core/geometry.py` | `order_corners`, `find_homography`, `warp_perspective` | — | Board / illumination |
+| `core/morphology.py` | `erode`, `dilate` | `opening`, `closing` | Instructor mask |
+| `core/components.py` | `label` | `areas`, `remove_small`, `keep_largest`, `fill_holes` | Instructor mask |
+| `slides/detect.py` | `frame_difference`, `annotation_mask`, `extract_slides` | `Slide` | Architecture / Stage 1 |
+| `board/enhance.py` | `is_chalkboard`, `estimate_background`, `normalize_illumination`, `adaptive_threshold`, `enhance_board` | — | Board / illumination |
+| `board/rectify.py` | `detect_board`, `rectify` | — | Board / illumination |
+| `video/mask.py` | `median_background`, `difference_mask`, `clean_mask`, `InstructorMasker.__call__` | `InstructorMasker.__init__` | Instructor mask |
+| `video/accumulate.py` | `BoardAccumulator.update` | `recovered_ratio` | Architecture / Stage 1 |
+| `video/keyframes.py` | `content_change`, `select_keyframes` | — | Architecture / Stage 1 |
+| `video/pipeline.py` | — | `board_states`, `process_video` | Architecture |
+| `eval/metrics.py` | `ssim`, `slide_change_pr` | `psnr`, `recovered_area` | Data / evaluation |
+| `baseline/segment.py` | `PersonSegmenter.__call__` | `PersonSegmenter.__init__` | Data / evaluation |
+
+---
+
+## Tests
+
+```bash
+pytest          # all tests
+pytest -rs      # also show why tests are skipped
+```
+
+- A test that calls a function not written yet is reported as **skipped** (see `tests/conftest.py`), not failed.
+- **OpenCV is allowed in tests** as a reference implementation (e.g. our `gaussian_blur` vs `cv2.GaussianBlur`). Image borders are excluded from comparisons, since border handling may differ.
+
+| File | Test | What it protects |
+| --- | --- | --- |
+| `test_io.py` | `test_image_roundtrip` | Write then read an image: same shape, `float32`, values within 1/255 (scaling and rounding). |
+| | `test_rgb_order` | A pure red image reads back as `[1, 0, 0]`. A BGR/RGB swap at both write and read would cancel out in the round-trip test; this one catches it. |
+| | `test_video_roundtrip` | `video_info` returns width and height in the right order, and `iter_frames(step=3)` yields exactly frames 0, 3, 6, 9 (frame indices date the slide changes). |
+| `test_core.py` | `test_rgb_to_gray` | BT.601 weights. |
+| | `test_box_mean`, `test_gaussian_blur` | Our filters vs OpenCV. |
+| | `test_erode_dilate` | Our min/max filters vs OpenCV. |
+| | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
+| | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
+
+Current result: **3 passed, 6 skipped.** Add a test for every primitive you write.
+
+---
+
+## Data
+
+Videos and photos are **not** stored in git; they are shared on the team Drive (link in [`data/README.md`](data/README.md)). Expected layout:
+
+```
+data/
+  slides/<name>.mp4             Stage 1: screen recording of annotated slides (e.g. OBS)
+  slides/<name>.txt             ground truth: one slide-change frame index per line
+  boards/<name>.jpg             Stage 2: board photos, nobody in front, various angles and lighting
+  lectures/<name>/video.mp4     Stage 3: tripod video with the instructor
+  lectures/<name>/reference.jpg same framing, nobody in front → needed for PSNR / SSIM
+```
+
+Recording rules:
+
+- **Tripod**, no zoom during the recording.
+- **Lock exposure and focus** on the phone (long press on the screen). Otherwise brightness changes when the instructor enters the frame and the whole image shows up in the frame difference.
+- Always take the **reference photo** with exactly the same framing: without it, Stage 3 cannot be evaluated.
+- Ask the instructor for permission before recording any lecture.
+
+---
+
+## Team and workflow
+
+| Role | Now | Files |
+| --- | --- | --- |
+| **Architecture → Stage 1 → accumulation & keyframes** | Repository structure (done), then Stage 1 MVP | `io.py`, `__main__.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` |
+| **Data → evaluation & baseline** | Collect slide recordings, board photos, lecture videos + references | `data/`, `eval/`, `baseline/` |
+| **Board / illumination (Stage 2)** | Illumination normalization + adaptive threshold | `core/color.py`, `core/filters.py`, `core/histogram.py`, `core/geometry.py`, `board/` |
+| **Instructor mask** | Background model, frame difference, mask cleaning | `core/morphology.py`, `core/components.py`, `video/mask.py` |
+
+Names are filled in [`CONTRIBUTING.md`](CONTRIBUTING.md). All members take part in data collection, testing, the report and the presentation.
+
+Git workflow:
+
+1. One branch per feature: `git switch -c board/illumination`
+2. Prototype freely in `experiments/<your-name>/` if needed, then move the code into the package.
+3. Run `pytest`, open a pull request into `main`, one teammate reviews, merge.
+4. No direct push to `main`. Never commit data.
+
+---
+
+## Progress
+
+**Done**
+
+- [x] Repository and README
+- [x] Package structure, `pyproject.toml`, `.gitignore`
+- [x] `io.py`: image/video read and write, streamed frames, RGB float32 conversion
+- [x] Command-line interface with one sub-command per stage
+- [x] Stage 3 pipeline glue with an injectable mask function
+- [x] Signatures and docstrings for every algorithm
+- [x] Compositions: `opening`, `closing`, `remove_small`, `keep_largest`, `fill_holes`, `psnr`, `recovered_area`
+- [x] Test setup: 3 I/O tests passing, 6 primitive tests ready
+- [x] `CONTRIBUTING.md`, data layout, experiments folder
+
+**Next**
+
+- [ ] Data collection for the three stages
+- [ ] `core/` primitives: filters, color, histogram (board) · morphology, components (mask)
+- [ ] Stage 1: `extract_slides` (MVP, this week)
+- [ ] Stage 2: illumination normalization and adaptive threshold, then board detection and rectification
+- [ ] Stage 3: instructor mask, accumulation, keyframes
+- [ ] Synthetic test video with ground-truth masks
+- [ ] Neural baseline and evaluation (PSNR, SSIM, recovered area, slide-change precision/recall)
+
+---
+
+## Timeline
+
+| Period | Tasks |
+| --- | --- |
+| Week 10 (Nov 2 – 5) | Survey & plan, proposal presentation (Nov 5), repository setup |
+| Week 11 (Nov 6 – 12) | Architecture, data collection, **Stage 1**, start of illumination and mask prototypes |
+| Week 12 (Nov 13 – 19) | **Stage 2** (enhancement, board detection), instructor mask |
+| Week 13 (Nov 20 – 28) | **Stage 3** (accumulation, keyframes), baseline comparison, evaluation · **source code submission Nov 28** |
+| Week 14 (Nov 29 – Dec 1) | Final report, slides, demonstration video (Dec 1) |
+| Weeks 14 – 15 (Dec 3 / Dec 10) | Final presentation and demonstration |

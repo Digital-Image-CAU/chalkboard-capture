@@ -1,0 +1,28 @@
+import numpy as np
+
+from chalkboard_capture import io
+
+
+def test_image_roundtrip(tmp_path):
+    img = np.random.default_rng(0).random((20, 30, 3), dtype=np.float32)
+    io.write_image(tmp_path / "a.png", img)
+    back = io.read_image(tmp_path / "a.png")
+    assert back.shape == img.shape and back.dtype == np.float32
+    assert np.abs(back - img).max() <= 1 / 255
+
+
+def test_rgb_order(tmp_path):
+    img = np.zeros((4, 4, 3), np.float32)
+    img[..., 0] = 1.0  # pure red
+    io.write_image(tmp_path / "red.png", img)
+    back = io.read_image(tmp_path / "red.png")
+    assert back[0, 0].tolist() == [1.0, 0.0, 0.0]
+
+
+def test_video_roundtrip(tmp_path):
+    frames = [np.full((32, 48, 3), k / 10, np.float32) for k in range(10)]
+    io.write_video(tmp_path / "v.mp4", frames, fps=10)
+    info = io.video_info(tmp_path / "v.mp4")
+    assert (info.width, info.height) == (48, 32)
+    read = list(io.iter_frames(tmp_path / "v.mp4", step=3))
+    assert [i for i, _ in read] == [0, 3, 6, 9]
