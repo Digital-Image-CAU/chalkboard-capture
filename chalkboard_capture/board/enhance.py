@@ -9,20 +9,81 @@ from __future__ import annotations
 
 import numpy as np
 
+from chalkboard_capture.core import filters, morphology
+
 
 def is_chalkboard(gray: np.ndarray) -> bool:
     """True if the board is dark (chalkboard), False if bright (whiteboard)."""
-    raise NotImplementedError
+    # Decide from the stroke polarity rather than the board brightness: a green or
+    # gray chalkboard can be as bright as a whiteboard, but chalk is always
+    # brighter than its board and marker always darker.
+    # Use the central half of the image, where the board usually is, subsampled
+    # to about 1000 pixels on the long side for speed.
+    height, width = gray.shape
+    center = gray[height // 4: height - height // 4, width // 4: width - width // 4]
+    step = max(1, max(center.shape) // 1000)
+    center = center[::step, ::step].astype(np.float32, copy=False)
+    # High-pass: subtracting the local mean removes the board color and the
+    # lighting, and leaves the thin strokes as strong positive or negative peaks.
+    detail = center - filters.box_mean(center, 7)
+    dark_tail, bright_tail = np.percentile(detail, [0.5, 99.5])
+    return bool(bright_tail > -dark_tail)
+
+
+def _odd(value: float) -> int:
+    """Nearest odd integer >= 1."""
+    return max(1, 2 * int(round((value - 1) / 2)) + 1)
+
+
+def _downsample_mean(img: np.ndarray, factor: int) -> np.ndarray:
+    """Average over factor x factor blocks (edges are replicated to a multiple of factor)."""
+    height, width = img.shape
+    pad_y, pad_x = -height % factor, -width % factor
+    padded = np.pad(img, ((0, pad_y), (0, pad_x)), mode="edge")
+    blocks = padded.reshape(padded.shape[0] // factor, factor, padded.shape[1] // factor, factor)
+    return blocks.mean(axis=(1, 3), dtype=np.float32)
+
+
+def _upsample_bilinear(small: np.ndarray, factor: int, shape: tuple[int, int]) -> np.ndarray:
+    """Bilinear resize of a block-averaged image back to `shape` (pixel-center aligned)."""
+    def coords(n_out: int, n_in: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Output pixel i has its center at (i + 0.5) / factor - 0.5 in the small grid.
+        pos = np.clip((np.arange(n_out) + 0.5) / factor - 0.5, 0, n_in - 1)
+        low = np.floor(pos).astype(np.int64)
+        high = np.minimum(low + 1, n_in - 1)
+        return low, high, (pos - low).astype(np.float32)
+
+    y0, y1, wy = coords(shape[0], small.shape[0])
+    x0, x1, wx = coords(shape[1], small.shape[1])
+    # Interpolate along x on the two neighbor rows, then along y.
+    top = small[y0][:, x0] * (1 - wx) + small[y0][:, x1] * wx
+    bottom = small[y1][:, x0] * (1 - wx) + small[y1][:, x1] * wx
+    return (top * (1 - wy)[:, None] + bottom * wy[:, None]).astype(np.float32)
 
 
 def estimate_background(gray: np.ndarray, size: int = 21, sigma: float = 25.0) -> np.ndarray:
     """Illumination L: closing (removes dark strokes thinner than `size`) then Gaussian blur."""
-    raise NotImplementedError
+    if size < 1 or sigma <= 0:
+        raise ValueError("size must be >= 1 and sigma > 0")
+    # Illumination varies slowly, so it is estimated on a reduced image: a sigma=25
+    # blur at full resolution takes seconds on a photo, and is almost free here.
+    # `size` and `sigma` stay in full-resolution pixels; the factor keeps the
+    # closing at least 3 pixels wide on the small image.
+    factor = max(1, min(int(sigma // 4), size // 3))
+    small = _downsample_mean(gray.astype(np.float32, copy=False), factor)
+    # Closing = dilate then erode: the max filter erases dark strokes thinner than
+    # the element, the min filter restores the size of the bright regions.
+    small = morphology.closing(small, _odd(size / factor))
+    small = filters.gaussian_blur(small, sigma / factor)
+    return _upsample_bilinear(small, factor, gray.shape)
 
 
 def normalize_illumination(gray: np.ndarray, size: int = 21, sigma: float = 25.0) -> np.ndarray:
     """gray / L, clipped to [0, 1]: flat background close to 1, strokes darker."""
-    raise NotImplementedError
+    background = estimate_background(gray, size, sigma)
+    # image = illumination x reflectance, so dividing by the illumination leaves
+    # the reflectance. The floor avoids dividing by ~0 in black regions.
+    return np.clip(gray / np.maximum(background, 1e-3), 0, 1).astype(np.float32)
 
 
 def adaptive_threshold(gray: np.ndarray, radius: int = 15, c: float = 0.03) -> np.ndarray:
