@@ -117,3 +117,30 @@ def test_label():
 def test_otsu_bimodal():
     img = np.concatenate([np.full(500, 0.2), np.full(500, 0.8)]).astype(np.float32)
     assert 0.2 < histogram.otsu_threshold(img) < 0.8
+
+
+def test_otsu_matches_opencv():
+    # On 8-bit levels, bin k of our 256-bin histogram is gray level k, and OpenCV's
+    # threshold t means "class 0 = levels <= t", so our value is (t + 1) / 256.
+    u8 = np.concatenate([RNG.normal(70, 15, 3000), RNG.normal(170, 25, 2000)])
+    u8 = np.clip(u8, 0, 255).astype(np.uint8).reshape(50, 100)
+    t, _ = cv2.threshold(u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    assert abs(histogram.otsu_threshold(u8.astype(np.float32) / 255) * 256 - (t + 1)) <= 1
+
+
+def test_histogram():
+    # Every pixel is counted once; 0 goes to the first bin and 1 to the last.
+    h = histogram.histogram(IMG, 16)
+    assert len(h) == 16 and h.sum() == IMG.size
+    np.testing.assert_array_equal(h, np.histogram(IMG, bins=16, range=(0, 1))[0])
+    h = histogram.histogram(np.array([0.0, 1.0], np.float32), 4)
+    np.testing.assert_array_equal(h, [1, 0, 0, 1])
+
+
+def test_stretch():
+    # Percentiles low/high map to 0/1, output is clipped float32; a flat image is unchanged.
+    img = (0.4 + 0.2 * IMG).astype(np.float32)
+    out = histogram.stretch(img, 1, 99)
+    assert out.dtype == np.float32 and out.min() == 0 and out.max() == 1
+    np.testing.assert_allclose(np.percentile(out, [1, 99]), [0, 1], atol=1e-5)
+    np.testing.assert_allclose(histogram.stretch(np.full((4, 4), 0.5, np.float32)), 0.5)
