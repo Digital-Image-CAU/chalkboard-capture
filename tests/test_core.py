@@ -65,6 +65,39 @@ def test_gaussian_blur():
     np.testing.assert_allclose(out[B:-B, B:-B], expected[B:-B, B:-B], atol=1e-4)
 
 
+def test_gaussian_kernel1d():
+    # Odd length 2r+1 (default r = int(4 sigma + 0.5)), sums to 1, symmetric, peak at the center.
+    k = filters.gaussian_kernel1d(1.5)
+    assert len(k) == 2 * int(4 * 1.5 + 0.5) + 1
+    np.testing.assert_allclose(k.sum(), 1.0)
+    np.testing.assert_allclose(k, k[::-1])
+    assert np.argmax(k) == len(k) // 2
+    assert len(filters.gaussian_kernel1d(2.0, radius=3)) == 7
+
+
+def test_convolve2d():
+    # Correlation (no kernel flip) with reflect borders, same as cv2.filter2D, on the whole image.
+    kernel = RNG.random((3, 5)).astype(np.float32)
+    expected = cv2.filter2D(IMG, -1, kernel)
+    np.testing.assert_allclose(filters.convolve2d(IMG, kernel), expected, atol=1e-5)
+
+
+def test_separable_filter_matches_convolve2d():
+    # A separable filter equals a 2D correlation with the outer product of its kernels.
+    k_rows, k_cols = RNG.random(5), RNG.random(3)
+    sep = filters.separable_filter(IMG, k_rows, k_cols)
+    full = filters.convolve2d(IMG, np.outer(k_rows, k_cols))
+    np.testing.assert_allclose(sep, full, atol=1e-5)
+
+
+def test_gaussian_blur_color():
+    # Color images keep their shape and are blurred channel by channel.
+    rgb = RNG.random((20, 30, 3), dtype=np.float32)
+    out = filters.gaussian_blur(rgb, 2.0)
+    assert out.shape == rgb.shape and out.dtype == np.float32
+    np.testing.assert_allclose(out[..., 2], filters.gaussian_blur(rgb[..., 2], 2.0), atol=1e-6)
+
+
 def test_erode_dilate():
     k = np.ones((5, 5), np.uint8)
     np.testing.assert_allclose(morphology.erode(IMG, 5)[B:-B, B:-B], cv2.erode(IMG, k)[B:-B, B:-B])

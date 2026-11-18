@@ -56,19 +56,67 @@ def box_mean(img: np.ndarray, radius: int) -> np.ndarray:
 
 def gaussian_kernel1d(sigma: float, radius: int | None = None) -> np.ndarray:
     """Normalized 1D Gaussian kernel of length 2r+1. Default radius: int(4 * sigma + 0.5)."""
-    raise NotImplementedError
+    if not np.isfinite(sigma) or sigma <= 0:
+        raise ValueError("sigma must be a positive finite number")
+    if radius is None:
+        radius = int(4 * sigma + 0.5)
+    if radius < 0:
+        raise ValueError("radius must be non-negative")
+    x = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-(x * x) / (2.0 * sigma * sigma))
+    return kernel / kernel.sum()
+
+
+def _check_odd_kernel(kernel: np.ndarray, ndim: int) -> np.ndarray:
+    """Return `kernel` as float64 after checking it has `ndim` axes of odd length."""
+    kernel = np.asarray(kernel, dtype=np.float64)
+    if kernel.ndim != ndim or any(n % 2 == 0 for n in kernel.shape):
+        raise ValueError(f"kernel must be {ndim}D with odd sizes, got shape {kernel.shape}")
+    return kernel
+
+
+def _correlate1d(img: np.ndarray, kernel: np.ndarray, axis: int) -> np.ndarray:
+    """Correlate along one spatial axis (0 = y, 1 = x) with reflect padding, float64 result."""
+    radius = len(kernel) // 2
+    width = [(0, 0)] * img.ndim
+    width[axis] = (radius, radius)
+    padded = np.pad(img, width, mode="reflect")
+    length = img.shape[axis]
+    window = [slice(None)] * img.ndim
+    out = np.zeros(img.shape, dtype=np.float64)
+    # Loop over kernel taps only: each tap adds one shifted slice (a view, no copy).
+    for offset, weight in enumerate(kernel):
+        if weight != 0:
+            window[axis] = slice(offset, offset + length)
+            out += weight * padded[tuple(window)]
+    return out
 
 
 def convolve2d(img: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     """Correlate `img` with an odd-sized 2D `kernel` (same output size)."""
-    raise NotImplementedError
+    kernel = _check_odd_kernel(kernel, 2)
+    ry, rx = kernel.shape[0] // 2, kernel.shape[1] // 2
+    height, width = img.shape[:2]
+    padded = np.pad(img, [(ry, ry), (rx, rx)] + [(0, 0)] * (img.ndim - 2), mode="reflect")
+    out = np.zeros(img.shape, dtype=np.float64)
+    # Correlation, not convolution: kernel[i, j] weighs padded[y + i, x + j].
+    for i in range(kernel.shape[0]):
+        for j in range(kernel.shape[1]):
+            if kernel[i, j] != 0:
+                out += kernel[i, j] * padded[i:i + height, j:j + width]
+    return out.astype(np.float32)
 
 
 def separable_filter(img: np.ndarray, k_rows: np.ndarray, k_cols: np.ndarray) -> np.ndarray:
     """Apply 1D kernel `k_cols` along x (each row), then `k_rows` along y (each column)."""
-    raise NotImplementedError
+    k_rows = _check_odd_kernel(k_rows, 1)
+    k_cols = _check_odd_kernel(k_cols, 1)
+    # Equivalent to convolve2d with np.outer(k_rows, k_cols), but O(len(k)) per pixel.
+    horizontal = _correlate1d(img, k_cols, axis=1)
+    return _correlate1d(horizontal, k_rows, axis=0).astype(np.float32)
 
 
 def gaussian_blur(img: np.ndarray, sigma: float, radius: int | None = None) -> np.ndarray:
     """Separable Gaussian blur."""
-    raise NotImplementedError
+    kernel = gaussian_kernel1d(sigma, radius)
+    return separable_filter(img, kernel, kernel)
