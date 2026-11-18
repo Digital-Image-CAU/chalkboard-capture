@@ -66,6 +66,15 @@ def _upsample_bilinear(small: np.ndarray, factor: int, shape: tuple[int, int]) -
     return (top * (1 - wy)[:, None] + bottom * wy[:, None]).astype(np.float32)
 
 
+def _hysteresis(weak: np.ndarray, strong: np.ndarray) -> np.ndarray:
+    """Keep the connected components of `weak` that contain at least one `strong` pixel."""
+    labels, count = components.label(weak)
+    keep = np.zeros(count + 1, dtype=bool)
+    keep[labels[strong & weak]] = True
+    keep[0] = False  # label 0 is the background
+    return keep[labels]
+
+
 def estimate_background(gray: np.ndarray, size: int = 21, sigma: float = 25.0) -> np.ndarray:
     """Illumination L: closing (removes dark strokes thinner than `size`) then Gaussian blur."""
     if size < 1 or sigma <= 0:
@@ -122,7 +131,15 @@ def enhance_board(img: np.ndarray, chalkboard: bool | None = None, binarize: boo
     if not binarize:
         return out
 
-    strokes = adaptive_threshold(out)
+    # The local test alone also fires on smudges and chalk dust, which are slightly
+    # darker than their surroundings. After illumination normalization the board
+    # is flat, so a global Otsu threshold becomes meaningful again and gives the
+    # pixels that are surely ink. Otsu alone drops faint strokes (colored chalk,
+    # light writing), so it is only used as seeds: hysteresis keeps every locally
+    # dark region that contains at least one seed.
+    candidates = adaptive_threshold(out)
+    seeds = candidates & (out < histogram.otsu_threshold(out))
+    strokes = _hysteresis(candidates, seeds)
     # Isolated specks (chalk dust, sensor noise) are smaller than any real stroke.
     # The limit scales with the image so it means the same at every resolution.
     min_area = max(_MIN_STROKE_AREA, int(_MIN_STROKE_AREA_RATIO * strokes.size))
