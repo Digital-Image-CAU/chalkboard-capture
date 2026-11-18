@@ -88,7 +88,13 @@ def normalize_illumination(gray: np.ndarray, size: int = 21, sigma: float = 25.0
 
 def adaptive_threshold(gray: np.ndarray, radius: int = 15, c: float = 0.03) -> np.ndarray:
     """Bool stroke mask: pixel < local mean (box_mean) - c."""
-    raise NotImplementedError
+    if radius < 1:
+        raise ValueError("radius must be >= 1")
+    # A global threshold fails under uneven lighting; comparing each pixel with
+    # the mean of its own (2r+1)^2 neighborhood adapts to the local brightness.
+    # The margin `c` keeps flat background noise (pixel ~ mean) out of the mask.
+    local_mean = filters.box_mean(gray, radius)
+    return gray < local_mean - c
 
 
 def enhance_board(img: np.ndarray, chalkboard: bool | None = None, binarize: bool = False) -> np.ndarray:

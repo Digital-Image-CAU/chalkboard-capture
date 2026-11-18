@@ -51,3 +51,18 @@ def test_normalize_illumination_flattens_background():
     assert background.mean() > 0.95 and background.std() < 0.03
     # Strokes stay dark on both the bright and the dark side.
     assert out[STROKES].max() < 0.4
+
+
+def test_adaptive_threshold_finds_strokes():
+    # Works directly on the unevenly lit board: the threshold follows the local mean.
+    mask = enhance.adaptive_threshold(WHITEBOARD)
+    assert mask.shape == (H, W) and mask.dtype == bool
+    assert mask[STROKES].mean() > 0.95          # almost every stroke pixel is found
+    assert mask[~STROKES].mean() < 0.01         # almost no background pixel is marked
+
+
+def test_adaptive_threshold_ignores_flat_noise():
+    # Small noise on a flat board stays under the margin c: no strokes.
+    rng = np.random.default_rng(0)
+    flat = (0.8 + 0.005 * rng.standard_normal((H, W))).astype(np.float32)
+    assert not enhance.adaptive_threshold(flat).any()
