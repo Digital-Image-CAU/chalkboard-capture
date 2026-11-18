@@ -15,6 +15,16 @@ from chalkboard_capture.core import color, components, filters, histogram, morph
 # at least _MIN_STROKE_AREA pixels, or this fraction of the image if larger.
 _MIN_STROKE_AREA = 4
 _MIN_STROKE_AREA_RATIO = 5e-6
+# Hysteresis seeds are pixels darker than Otsu + this margin. Without the margin a
+# faint letter standing alone (no dark pixel, nothing to connect to) is dropped;
+# smudges are mostly removed by the local test (radius, c), not by the seeds.
+_SEED_MARGIN = 0.1
+# Adaptive-threshold radius used by enhance_board: one pixel of radius per this many
+# pixels of the long side (7 at 1280 px, 23 at 4608 px), never below 7.
+_PIXELS_PER_RADIUS = 200
+# Defaults of adaptive_threshold (radius=7, c=0.05) and _SEED_MARGIN were chosen on
+# the LectureMath ground-truth binaries (1280-1920 px frames): F1 0.474 -> 0.597 vs
+# radius=15, c=0.03, no margin.
 
 
 def is_chalkboard(gray: np.ndarray) -> bool:
@@ -100,7 +110,7 @@ def normalize_illumination(gray: np.ndarray, size: int = 21, sigma: float = 25.0
     return np.clip(gray / np.maximum(background, 1e-3), 0, 1).astype(np.float32)
 
 
-def adaptive_threshold(gray: np.ndarray, radius: int = 15, c: float = 0.03) -> np.ndarray:
+def adaptive_threshold(gray: np.ndarray, radius: int = 7, c: float = 0.05) -> np.ndarray:
     """Bool stroke mask: pixel < local mean (box_mean) - c."""
     if radius < 1:
         raise ValueError("radius must be >= 1")
@@ -137,8 +147,12 @@ def enhance_board(img: np.ndarray, chalkboard: bool | None = None, binarize: boo
     # pixels that are surely ink. Otsu alone drops faint strokes (colored chalk,
     # light writing), so it is only used as seeds: hysteresis keeps every locally
     # dark region that contains at least one seed.
-    candidates = adaptive_threshold(out)
-    seeds = candidates & (out < histogram.otsu_threshold(out))
+    # The window must be wider than a stroke, or the inside of a thick stroke looks
+    # like its own neighborhood and only the outline is kept. Strokes get thicker
+    # with the resolution, so the radius scales with the image: 7 at 1280 px.
+    radius = max(7, round(max(out.shape) / _PIXELS_PER_RADIUS))
+    candidates = adaptive_threshold(out, radius)
+    seeds = candidates & (out < histogram.otsu_threshold(out) + _SEED_MARGIN)
     strokes = _hysteresis(candidates, seeds)
     # Isolated specks (chalk dust, sensor noise) are smaller than any real stroke.
     # The limit scales with the image so it means the same at every resolution.
