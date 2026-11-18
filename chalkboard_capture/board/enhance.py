@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from chalkboard_capture.core import filters, morphology
+from chalkboard_capture.core import color, components, filters, histogram, morphology
+
+# Connected stroke regions smaller than this are treated as noise when binarizing:
+# at least _MIN_STROKE_AREA pixels, or this fraction of the image if larger.
+_MIN_STROKE_AREA = 4
+_MIN_STROKE_AREA_RATIO = 5e-6
 
 
 def is_chalkboard(gray: np.ndarray) -> bool:
@@ -103,4 +108,24 @@ def enhance_board(img: np.ndarray, chalkboard: bool | None = None, binarize: boo
     Steps: gray -> invert if chalkboard (auto-detected when None) -> normalize illumination
     -> contrast stretch -> optionally adaptive threshold + remove small components.
     """
-    raise NotImplementedError
+    gray = color.rgb_to_gray(img).astype(np.float32, copy=False)
+    if chalkboard is None:
+        chalkboard = is_chalkboard(gray)
+    if chalkboard:
+        # Bright chalk on a dark board -> dark ink on a bright board, so every
+        # following step only has to handle one polarity.
+        gray = color.invert(gray)
+
+    flat = normalize_illumination(gray)
+    # The darkest 1 % (strokes) -> 0 and the brightest 1 % (board) -> 1.
+    out = histogram.stretch(flat)
+    if not binarize:
+        return out
+
+    strokes = adaptive_threshold(out)
+    # Isolated specks (chalk dust, sensor noise) are smaller than any real stroke.
+    # The limit scales with the image so it means the same at every resolution.
+    min_area = max(_MIN_STROKE_AREA, int(_MIN_STROKE_AREA_RATIO * strokes.size))
+    strokes = components.remove_small(strokes, min_area)
+    # Output convention: dark strokes on a white background.
+    return np.where(strokes, 0.0, 1.0).astype(np.float32)

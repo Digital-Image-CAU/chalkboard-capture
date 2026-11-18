@@ -66,3 +66,34 @@ def test_adaptive_threshold_ignores_flat_noise():
     rng = np.random.default_rng(0)
     flat = (0.8 + 0.005 * rng.standard_normal((H, W))).astype(np.float32)
     assert not enhance.adaptive_threshold(flat).any()
+
+
+def test_enhance_board_whiteboard_rgb():
+    # RGB in, gray (H, W) out: white background, dark strokes, despite the lighting.
+    rgb = np.repeat(WHITEBOARD[..., None], 3, axis=2)
+    out = enhance.enhance_board(rgb)
+    assert out.shape == (H, W) and out.dtype == np.float32
+    assert out[INNER][~STROKES[INNER]].mean() > 0.95
+    assert out[STROKES].mean() < 0.1
+
+
+def test_enhance_board_chalkboard_same_convention():
+    # A chalkboard (bright strokes) gives the same dark-on-white result.
+    chalk = enhance.enhance_board(color.invert(WHITEBOARD))
+    assert chalk[INNER][~STROKES[INNER]].mean() > 0.95
+    assert chalk[STROKES].mean() < 0.1
+    # Forcing the wrong board type is honored: strokes come out bright.
+    forced = enhance.enhance_board(color.invert(WHITEBOARD), chalkboard=False)
+    assert forced[STROKES].mean() > 0.9
+
+
+def test_enhance_board_binarize_removes_specks():
+    # Binary output is only 0 (stroke) or 1 (board); isolated dark pixels are dropped.
+    board = WHITEBOARD.copy()
+    specks = [(20, 100), (80, 20), (110, 120)]
+    for y, x in specks:
+        board[y, x] = 0.0
+    out = enhance.enhance_board(board, binarize=True)
+    assert set(np.unique(out)) <= {0.0, 1.0}
+    assert (out[STROKES] == 0).mean() > 0.95
+    assert all(out[y, x] == 1 for y, x in specks)
