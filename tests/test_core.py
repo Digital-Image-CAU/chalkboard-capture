@@ -17,6 +17,21 @@ def test_rgb_to_gray():
     np.testing.assert_allclose(color.rgb_to_gray(rgb), expected, atol=1e-5)
 
 
+def test_rgb_to_gray_keeps_gray_and_dtype():
+    # A gray image passes through unchanged; an RGB image gives float32 (H, W).
+    assert color.rgb_to_gray(IMG) is IMG
+    rgb = RNG.random((5, 6, 3), dtype=np.float32)
+    out = color.rgb_to_gray(rgb)
+    assert out.shape == (5, 6) and out.dtype == np.float32
+
+
+def test_invert():
+    # 0 <-> 1, applying it twice gives the input back, dtype is preserved.
+    np.testing.assert_array_equal(color.invert(np.array([0.0, 1.0], np.float32)), [1.0, 0.0])
+    np.testing.assert_allclose(color.invert(color.invert(IMG)), IMG, atol=1e-6)
+    assert color.invert(IMG).dtype == np.float32
+
+
 def test_box_mean():
     r = 3
     expected = cv2.blur(IMG, (2 * r + 1, 2 * r + 1))
