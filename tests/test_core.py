@@ -38,6 +38,26 @@ def test_box_mean():
     np.testing.assert_allclose(filters.box_mean(IMG, r)[B:-B, B:-B], expected[B:-B, B:-B], atol=1e-5)
 
 
+def test_integral_image():
+    # S[y, x] is the sum of img[:y, :x], with a leading row and column of zeros.
+    s = filters.integral_image(IMG)
+    assert s.shape == (IMG.shape[0] + 1, IMG.shape[1] + 1) and s.dtype == np.float64
+    assert not s[0].any() and not s[:, 0].any()
+    np.testing.assert_allclose(s[-1, -1], IMG.sum(dtype=np.float64), rtol=1e-9)
+    np.testing.assert_allclose(s[7, 11], IMG[:7, :11].sum(dtype=np.float64), rtol=1e-9)
+
+
+def test_box_mean_shapes_and_borders():
+    # Color images are filtered per channel, radius 0 is the identity,
+    # and a constant image stays constant, borders included.
+    rgb = RNG.random((20, 30, 3), dtype=np.float32)
+    out = filters.box_mean(rgb, 2)
+    assert out.shape == rgb.shape and out.dtype == np.float32
+    np.testing.assert_allclose(out[..., 1], filters.box_mean(rgb[..., 1], 2), atol=1e-6)
+    np.testing.assert_allclose(filters.box_mean(IMG, 0), IMG)
+    np.testing.assert_allclose(filters.box_mean(np.full((10, 12), 0.3, np.float32), 4), 0.3, atol=1e-6)
+
+
 def test_gaussian_blur():
     sigma, r = 1.5, 6
     expected = cv2.GaussianBlur(IMG, (2 * r + 1, 2 * r + 1), sigma)

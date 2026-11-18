@@ -25,12 +25,33 @@ def integral_image(img: np.ndarray) -> np.ndarray:
 
     S[y, x] = sum of img[:y, :x]. Use float64 to avoid precision loss on large images.
     """
-    raise NotImplementedError
+    height, width = img.shape[:2]
+    table = np.zeros((height + 1, width + 1) + img.shape[2:], dtype=np.float64)
+    # Cumulative sums along y then x; the zero row/column makes S[0, :] = S[:, 0] = 0.
+    np.cumsum(img, axis=0, dtype=np.float64, out=table[1:, 1:])
+    np.cumsum(table[1:, 1:], axis=1, out=table[1:, 1:])
+    return table
 
 
 def box_mean(img: np.ndarray, radius: int) -> np.ndarray:
     """Mean over a (2r+1) x (2r+1) window, O(1) per pixel using the integral image."""
-    raise NotImplementedError
+    if isinstance(radius, (bool, np.bool_)) or not isinstance(radius, (int, np.integer)) or radius < 0:
+        raise ValueError("radius must be a non-negative integer")
+    if radius == 0:
+        return img.astype(np.float32, copy=True)
+
+    height, width = img.shape[:2]
+    size = 2 * radius + 1
+    table = integral_image(pad(img, radius))
+    # Output pixel (y, x) is the window padded[y:y+size, x:x+size], i.e. the
+    # rectangle between table rows y, y+size and columns x, x+size.
+    window_sum = (
+        table[size:size + height, size:size + width]
+        - table[:height, size:size + width]
+        - table[size:size + height, :width]
+        + table[:height, :width]
+    )
+    return (window_sum / (size * size)).astype(np.float32)
 
 
 def gaussian_kernel1d(sigma: float, radius: int | None = None) -> np.ndarray:
