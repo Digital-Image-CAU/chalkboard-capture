@@ -1,7 +1,7 @@
 """Command-line interface.
 
     python -m chalkboard_capture slides lecture.mp4 -o outputs/slides
-    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize]
+    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize] [--corners x1,y1,...,x4,y4]
     python -m chalkboard_capture video lecture.mp4 -o outputs/video [--baseline]
 """
 
@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
+import numpy as np
 
 from chalkboard_capture import io
 
@@ -22,10 +24,26 @@ def cmd_slides(args: argparse.Namespace) -> None:
     print(f"{len(slides)} slides written to {args.output}")
 
 
+def parse_corners(text: str) -> np.ndarray:
+    """'x1,y1,x2,y2,x3,y3,x4,y4' (pixels, any order) -> (4, 2) array."""
+    try:
+        values = [float(v) for v in text.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError("corners must be numbers") from None
+    if len(values) != 8:
+        raise argparse.ArgumentTypeError("corners need 8 numbers: x1,y1,x2,y2,x3,y3,x4,y4")
+    return np.array(values).reshape(4, 2)
+
+
 def cmd_board(args: argparse.Namespace) -> None:
     from chalkboard_capture.board.enhance import enhance_board
+    from chalkboard_capture.board.rectify import rectify
 
-    out = enhance_board(io.read_image(args.input), binarize=args.binarize)
+    img = io.read_image(args.input)
+    if args.corners is not None:
+        # Board corners given by hand: straighten the board before enhancing it.
+        img = rectify(img, args.corners)
+    out = enhance_board(img, binarize=args.binarize)
     io.write_image(args.output, out)
     print(f"written {args.output}")
 
@@ -58,6 +76,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("input")
     p.add_argument("-o", "--output", default="outputs/board.png")
     p.add_argument("--binarize", action="store_true")
+    p.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
+                   help="board corners in the photo (pixels, any order): rectify first")
     p.set_defaults(func=cmd_board)
 
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")
