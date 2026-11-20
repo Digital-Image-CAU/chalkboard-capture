@@ -170,3 +170,40 @@ def test_order_corners_rotated_45():
 def test_order_corners_bad_shape():
     with pytest.raises(ValueError):
         geometry.order_corners(np.zeros((3, 2)))
+
+
+# Rectified board: 800 x 600 rectangle, same corner order as QUAD.
+RECT = np.array([[0, 0], [799, 0], [799, 599], [0, 599]], np.float64)
+
+
+def test_find_homography_matches_opencv():
+    # 4 pairs: the exact solution, same as cv2.getPerspectiveTransform.
+    H = geometry.find_homography(QUAD, RECT)
+    expected = cv2.getPerspectiveTransform(QUAD.astype(np.float32), RECT.astype(np.float32))
+    assert H.shape == (3, 3) and H[2, 2] == 1
+    np.testing.assert_allclose(H, expected, rtol=1e-4, atol=1e-8)
+    np.testing.assert_allclose(geometry.apply_homography(H, QUAD), RECT, atol=1e-6)
+
+
+def test_find_homography_many_points():
+    # More than 4 exact pairs (grid points of the board) recover the same H.
+    H = geometry.find_homography(QUAD, RECT)
+    gx, gy = np.meshgrid(np.linspace(0, 799, 5), np.linspace(0, 599, 4))
+    grid = np.column_stack([gx.ravel(), gy.ravel()])
+    src = geometry.apply_homography(np.linalg.inv(H), grid)
+    np.testing.assert_allclose(geometry.find_homography(src, grid), H, rtol=1e-6, atol=1e-9)
+
+
+def test_find_homography_inverse_and_errors():
+    # dst -> src is the inverse matrix; too few points or collinear points are rejected.
+    H = geometry.find_homography(QUAD, RECT)
+    H_back = geometry.find_homography(RECT, QUAD)
+    np.testing.assert_allclose(H @ H_back / (H @ H_back)[2, 2], np.eye(3), atol=1e-9)
+    with pytest.raises(ValueError):
+        geometry.find_homography(QUAD[:3], RECT[:3])
+    with pytest.raises(ValueError):
+        line = np.array([[0, 0], [1, 1], [2, 2], [3, 3]], np.float64)
+        geometry.find_homography(line, RECT)
+    with pytest.raises(ValueError):
+        three_on_a_line = np.array([[0, 0], [1, 1], [2, 2], [10, 3]], np.float64)
+        geometry.find_homography(three_on_a_line, RECT)
