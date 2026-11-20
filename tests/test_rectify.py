@@ -97,56 +97,14 @@ def test_detect_board_none_when_unsure():
     assert rectify.detect_board(np.full((360, 480, 3), 0.8, np.float32)) is None
 
 
-def test_cli_board_auto_then_click(tmp_path, monkeypatch):
-    # Board found -> no window. Not found -> the click window opens; the clicked
-    # corners are used, Esc (None) keeps the photo, --no-select never opens it.
-    # The window itself is replaced by a stub that records its calls.
-    clicks = []
-
-    def fake_select(img, *args, **kwargs):
-        clicks.append(img.shape)
-        return answer[0]
-
-    monkeypatch.setattr(io, "select_points", fake_select)
+def test_cli_board_auto_and_fallback(tmp_path, capsys):
+    # Without --corners the board is detected and rectified; when detection fails
+    # the photo is enhanced as it is and the user is told how to give the corners.
     src, dst = tmp_path / "photo.png", tmp_path / "board.png"
-    rectified = rectify.output_size(CORNERS)[::-1]
-
     io.write_image(src, chalkboard_photo(CORNERS))
-    answer = [None]
     main(["board", str(src), "-o", str(dst)])
-    # Detected corners are close to, not exactly, the true ones: the size differs a little.
-    assert not clicks and io.read_image(dst).shape[:2] != (360, 480)
-
+    assert io.read_image(dst).shape[:2] != (360, 480)
     io.write_image(src, np.full((360, 480, 3), 0.8, np.float32))
-    answer = [CORNERS]
     main(["board", str(src), "-o", str(dst)])
-    assert len(clicks) == 1 and io.read_image(dst).shape[:2] == rectified
-
-    answer = [None]
-    main(["board", str(src), "-o", str(dst)])
-    assert len(clicks) == 2 and io.read_image(dst).shape[:2] == (360, 480)
-
-    main(["board", str(src), "-o", str(dst), "--no-select"])
-    assert len(clicks) == 2
-
-
-def test_cli_board_select_skips_detection(tmp_path, monkeypatch):
-    # --select always asks the user, even when the board could be detected.
-    monkeypatch.setattr(io, "select_points", lambda img, *a, **k: CORNERS[[1, 3, 0, 2]])
-    monkeypatch.setattr(rectify, "detect_board", lambda img: pytest.fail("detection was run"))
-    src, dst = tmp_path / "photo.png", tmp_path / "board.png"
-    io.write_image(src, chalkboard_photo(CORNERS))
-    main(["board", str(src), "-o", str(dst), "--select"])
-    assert io.read_image(dst).shape[:2] == rectify.output_size(CORNERS)[::-1]
-
-
-def test_find_corners_asks_only_on_failure():
-    # Detected -> the person is not asked; not detected -> their answer is used.
-    asked = []
-    ask = lambda img: asked.append(1) or CORNERS
-    assert rectify.find_corners(chalkboard_photo(CORNERS), ask) is not None and not asked
-    blank = np.full((360, 480, 3), 0.8, np.float32)
-    np.testing.assert_array_equal(rectify.find_corners(blank, ask), CORNERS)
-    assert len(asked) == 1
-    assert rectify.find_corners(blank) is None                  # nobody to ask
-    assert rectify.find_corners(blank, lambda img: None) is None  # the person cancelled
+    assert io.read_image(dst).shape[:2] == (360, 480)
+    assert "--corners" in capsys.readouterr().out

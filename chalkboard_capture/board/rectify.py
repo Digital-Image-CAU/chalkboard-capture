@@ -5,8 +5,6 @@ Owner: board / illumination (after enhancement works)
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import numpy as np
 
 from chalkboard_capture.board import enhance
@@ -239,20 +237,6 @@ def detect_board(img: np.ndarray, chalkboard: bool | None = None) -> np.ndarray 
     # Pixel (i, j) of the reduced image is the mean of a factor x factor block whose
     # center is at (i + 0.5) * factor - 0.5 in the full image.
     return geometry.order_corners((best + 0.5) * factor - 0.5)
-
-
-def find_corners(img: np.ndarray,
-                 ask_user: Callable[[np.ndarray], np.ndarray | None] | None = None) -> np.ndarray | None:
-    """Board corners: automatic detection first, then `ask_user(img)` if it fails.
-
-    `ask_user` is how the caller gets corners from a person (e.g. io.select_points, a
-    click window); it returns None when the person cancels. Whatever the reason the
-    detection failed, the person decides. Without `ask_user`, a failure gives None.
-    """
-    corners = detect_board(img)
-    if corners is None and ask_user is not None:
-        corners = ask_user(img)
-    return corners
 
 
 def output_size(corners: np.ndarray) -> tuple[int, int]:
