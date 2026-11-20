@@ -229,6 +229,15 @@ def test_warp_perspective_matches_opencv():
     np.testing.assert_allclose(out, expected, atol=1e-4)
 
 
+def test_warp_perspective_any_scale_of_h():
+    # H and -2 H are the same homography: the sign of w must not matter.
+    H = geometry.find_homography(QUAD, RECT)
+    img = RNG.random((720, 960), dtype=np.float32)
+    out = geometry.warp_perspective(img, H, (800, 600))
+    assert out.any()
+    np.testing.assert_allclose(geometry.warp_perspective(img, -2 * H, (800, 600)), out, atol=1e-6)
+
+
 def test_warp_perspective_moves_points_and_color():
     # A bright dot at a source point lands at H(point); color channels are warped alike.
     rgb = np.zeros((720, 960, 3), np.float32)

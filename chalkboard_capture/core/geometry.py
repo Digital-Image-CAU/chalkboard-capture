@@ -109,11 +109,15 @@ def warp_perspective(img: np.ndarray, H: np.ndarray, size: tuple[int, int]) -> n
         gx, gy = np.meshgrid(xs, ys)
         # Source position of each output pixel: H^-1 (x, y, 1), divided by w.
         w = H_inv[2, 0] * gx + H_inv[2, 1] * gy + H_inv[2, 2]
-        sx = (H_inv[0, 0] * gx + H_inv[0, 1] * gy + H_inv[0, 2]) / w
-        sy = (H_inv[1, 0] * gx + H_inv[1, 1] * gy + H_inv[1, 2]) / w
+        # H is only defined up to scale, so the sign of w is arbitrary (H^-1 of a
+        # normalized H can be negative everywhere): only w = 0 (a point at infinity)
+        # has no source pixel, as in OpenCV.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sx = (H_inv[0, 0] * gx + H_inv[0, 1] * gy + H_inv[0, 2]) / w
+            sy = (H_inv[1, 0] * gx + H_inv[1, 1] * gy + H_inv[1, 2]) / w
         # Keep samples whose 2 x 2 neighborhood touches the image (-1 < s < size);
-        # w <= 0 means the point is behind the camera: no source pixel.
-        inside = (w > 0) & (sx > -1) & (sx < in_w) & (sy > -1) & (sy < in_h)
+        # the comparisons are False for the inf / nan coming from w = 0.
+        inside = (w != 0) & (sx > -1) & (sx < in_w) & (sy > -1) & (sy < in_h)
         sx, sy = sx[inside] + 1, sy[inside] + 1     # +1: coordinates in `padded`
         x0, y0 = np.floor(sx).astype(np.int64), np.floor(sy).astype(np.int64)
         fx, fy = (sx - x0).astype(np.float32), (sy - y0).astype(np.float32)
