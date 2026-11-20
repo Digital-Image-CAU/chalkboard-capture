@@ -86,4 +86,41 @@ def warp_perspective(img: np.ndarray, H: np.ndarray, size: tuple[int, int]) -> n
 
     Inverse mapping: for each output pixel, apply H^-1 and sample the input bilinearly.
     """
-    raise NotImplementedError
+    width, height = size
+    if width < 1 or height < 1:
+        raise ValueError("size must be positive (width, height)")
+    H_inv = np.linalg.inv(np.asarray(H, dtype=np.float64))
+    src = np.asarray(img, dtype=np.float32)
+    in_h, in_w = src.shape[:2]
+    # Forward mapping (push every input pixel to H(p)) leaves holes and overlaps.
+    # Inverse mapping asks, for every output pixel, where it comes from, so each
+    # output pixel gets exactly one value.
+    # One zero pixel around the input: a sample at the very border blends with 0
+    # (black), like cv2.warpPerspective with BORDER_CONSTANT.
+    pad = [(1, 1), (1, 1)] + [(0, 0)] * (src.ndim - 2)
+    padded = np.pad(src, pad)
+    out = np.zeros((height, width) + src.shape[2:], np.float32)
+    xs = np.arange(width, dtype=np.float64)
+    # Rows are done in chunks so the float64 coordinate arrays stay small even for
+    # a 4000 x 3000 output (a full-size grid would take ~100 MB per array).
+    chunk = max(1, 1_000_000 // width)
+    for y_start in range(0, height, chunk):
+        ys = np.arange(y_start, min(y_start + chunk, height), dtype=np.float64)
+        gx, gy = np.meshgrid(xs, ys)
+        # Source position of each output pixel: H^-1 (x, y, 1), divided by w.
+        w = H_inv[2, 0] * gx + H_inv[2, 1] * gy + H_inv[2, 2]
+        sx = (H_inv[0, 0] * gx + H_inv[0, 1] * gy + H_inv[0, 2]) / w
+        sy = (H_inv[1, 0] * gx + H_inv[1, 1] * gy + H_inv[1, 2]) / w
+        # Keep samples whose 2 x 2 neighborhood touches the image (-1 < s < size);
+        # w <= 0 means the point is behind the camera: no source pixel.
+        inside = (w > 0) & (sx > -1) & (sx < in_w) & (sy > -1) & (sy < in_h)
+        sx, sy = sx[inside] + 1, sy[inside] + 1     # +1: coordinates in `padded`
+        x0, y0 = np.floor(sx).astype(np.int64), np.floor(sy).astype(np.int64)
+        fx, fy = (sx - x0).astype(np.float32), (sy - y0).astype(np.float32)
+        if src.ndim == 3:
+            fx, fy = fx[:, None], fy[:, None]
+        # Bilinear: weighted mean of the 4 neighbors, weights from the fractional part.
+        top = padded[y0, x0] * (1 - fx) + padded[y0, x0 + 1] * fx
+        bottom = padded[y0 + 1, x0] * (1 - fx) + padded[y0 + 1, x0 + 1] * fx
+        out[y_start:y_start + len(ys)][inside] = top * (1 - fy) + bottom * fy
+    return out

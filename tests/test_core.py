@@ -207,3 +207,36 @@ def test_find_homography_inverse_and_errors():
     with pytest.raises(ValueError):
         three_on_a_line = np.array([[0, 0], [1, 1], [2, 2], [10, 3]], np.float64)
         geometry.find_homography(three_on_a_line, RECT)
+
+
+def test_warp_perspective_identity_and_shift():
+    # Identity keeps the image; an integer shift moves it exactly, uncovered pixels are 0.
+    np.testing.assert_allclose(geometry.warp_perspective(IMG, np.eye(3), (50, 40)), IMG, atol=1e-6)
+    shift = np.array([[1, 0, 3], [0, 1, 2], [0, 0, 1]], np.float64)
+    out = geometry.warp_perspective(IMG, shift, (50, 40))
+    np.testing.assert_allclose(out[2:, 3:], IMG[:-2, :-3], atol=1e-6)
+    assert not out[:2].any() and not out[:, :3].any()
+
+
+def test_warp_perspective_matches_opencv():
+    # A board quad warped to a rectangle: same as OpenCV on the whole output,
+    # borders included (both treat the outside of the input as 0).
+    img = filters.gaussian_blur(RNG.random((720, 960), dtype=np.float32), 3.0)
+    H = geometry.find_homography(QUAD, RECT)
+    out = geometry.warp_perspective(img, H, (800, 600))
+    expected = cv2.warpPerspective(img, H, (800, 600), flags=cv2.INTER_LINEAR)
+    assert out.shape == (600, 800) and out.dtype == np.float32
+    np.testing.assert_allclose(out, expected, atol=1e-4)
+
+
+def test_warp_perspective_moves_points_and_color():
+    # A bright dot at a source point lands at H(point); color channels are warped alike.
+    rgb = np.zeros((720, 960, 3), np.float32)
+    point = np.array([[400.0, 300.0]])
+    rgb[298:303, 398:403] = [1.0, 0.5, 0.25]
+    H = geometry.find_homography(QUAD, RECT)
+    out = geometry.warp_perspective(rgb, H, (800, 600))
+    assert out.shape == (600, 800, 3)
+    x, y = np.round(geometry.apply_homography(H, point)[0]).astype(int)
+    np.testing.assert_allclose(out[y, x], [1.0, 0.5, 0.25], atol=1e-3)
+    np.testing.assert_allclose(out[..., 1], geometry.warp_perspective(rgb[..., 1], H, (800, 600)), atol=1e-6)
