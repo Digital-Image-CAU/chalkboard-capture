@@ -4,7 +4,9 @@ Borders are excluded from comparisons (border handling may differ)."""
 import cv2
 import numpy as np
 
-from chalkboard_capture.core import color, components, filters, histogram, morphology
+import pytest
+
+from chalkboard_capture.core import color, components, filters, geometry, histogram, morphology
 
 RNG = np.random.default_rng(0)
 IMG = RNG.random((40, 50), dtype=np.float32)
@@ -144,3 +146,27 @@ def test_stretch():
     assert out.dtype == np.float32 and out.min() == 0 and out.max() == 1
     np.testing.assert_allclose(np.percentile(out, [1, 99]), [0, 1], atol=1e-5)
     np.testing.assert_allclose(histogram.stretch(np.full((4, 4), 0.5, np.float32)), 0.5)
+
+
+# A board seen at an angle: top-left, top-right, bottom-right, bottom-left in (x, y).
+QUAD = np.array([[120, 80], [900, 140], [860, 620], [90, 700]], np.float64)
+
+
+def test_order_corners_any_input_order():
+    # Every permutation of the 4 corners gives the same TL, TR, BR, BL order.
+    for perm in [[0, 1, 2, 3], [2, 0, 3, 1], [3, 2, 1, 0], [1, 3, 0, 2]]:
+        np.testing.assert_array_equal(geometry.order_corners(QUAD[perm]), QUAD)
+
+
+def test_order_corners_rotated_45():
+    # A diamond: top and left tie on x + y; the result must still be 4 distinct
+    # points in clockwise order (here starting at the top one).
+    diamond = np.array([[50, 0], [100, 50], [50, 100], [0, 50]], np.float64)
+    out = geometry.order_corners(diamond[[2, 3, 0, 1]])
+    assert len({tuple(p) for p in out}) == 4    # no point picked twice
+    np.testing.assert_array_equal(out, diamond)
+
+
+def test_order_corners_bad_shape():
+    with pytest.raises(ValueError):
+        geometry.order_corners(np.zeros((3, 2)))

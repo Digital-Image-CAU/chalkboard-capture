@@ -10,7 +10,19 @@ import numpy as np
 
 def order_corners(pts: np.ndarray) -> np.ndarray:
     """Order 4 points as top-left, top-right, bottom-right, bottom-left. Shape (4, 2)."""
-    raise NotImplementedError
+    pts = np.asarray(pts, dtype=np.float64)
+    if pts.shape != (4, 2):
+        raise ValueError(f"expected 4 points of shape (4, 2), got {pts.shape}")
+    # Sort by angle around the centroid. With y pointing down, increasing angle
+    # goes clockwise on screen: right -> bottom -> left -> top. This works for any
+    # convex quadrilateral, even one rotated by 45 degrees, where the usual
+    # "smallest x + y is top-left" trick alone can pick the same point twice.
+    center = pts.mean(axis=0)
+    angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
+    clockwise = pts[np.argsort(angles)]
+    # Start the cycle at the top-left corner: the one closest to the image origin.
+    start = np.argmin(clockwise.sum(axis=1))
+    return np.roll(clockwise, -start, axis=0)
 
 
 def find_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
