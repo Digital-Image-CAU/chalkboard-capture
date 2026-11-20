@@ -37,12 +37,17 @@ def parse_corners(text: str) -> np.ndarray:
 
 def cmd_board(args: argparse.Namespace) -> None:
     from chalkboard_capture.board.enhance import enhance_board
-    from chalkboard_capture.board.rectify import rectify
+    from chalkboard_capture.board.rectify import detect_board, rectify
 
     img = io.read_image(args.input)
-    if args.corners is not None:
-        # Board corners given by hand: straighten the board before enhancing it.
-        img = rectify(img, args.corners)
+    # Corners given by hand win; otherwise try to find the board automatically.
+    corners = args.corners if args.corners is not None else detect_board(img)
+    if corners is not None:
+        # Straighten the board before enhancing it.
+        img = rectify(img, corners)
+    else:
+        print("board corners not found: the photo is enhanced as it is "
+              "(give them with --corners x1,y1,...,x4,y4 to rectify)")
     out = enhance_board(img, binarize=args.binarize)
     io.write_image(args.output, out)
     print(f"written {args.output}")
@@ -77,7 +82,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("-o", "--output", default="outputs/board.png")
     p.add_argument("--binarize", action="store_true")
     p.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
-                   help="board corners in the photo (pixels, any order): rectify first")
+                   help="board corners in the photo (pixels, any order); "
+                        "default: detected automatically when possible")
     p.set_defaults(func=cmd_board)
 
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")
