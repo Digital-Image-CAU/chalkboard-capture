@@ -11,9 +11,17 @@ from chalkboard_capture.core.color import rgb_to_gray
 from chalkboard_capture.core.filters import gaussian_blur
 
 
-def psnr(img: np.ndarray, ref: np.ndarray) -> float:
-    """Peak signal-to-noise ratio in dB, images in [0, 1]."""
-    mse = float(np.mean((img.astype(np.float64) - ref.astype(np.float64)) ** 2))
+def psnr(img: np.ndarray, ref: np.ndarray, region: np.ndarray | None = None) -> float:
+    """Peak signal-to-noise ratio in dB, images in [0, 1].
+
+    `region` is an optional bool (H, W) mask: only its pixels are compared.
+    """
+    diff = img.astype(np.float64) - ref.astype(np.float64)
+    if region is not None:
+        if not region.any():
+            return 0.0
+        diff = diff[region]
+    mse = float(np.mean(diff**2))
     return float("inf") if mse == 0 else 10.0 * np.log10(1.0 / mse)
 
 
@@ -62,6 +70,29 @@ def ssim(img: np.ndarray, ref: np.ndarray, region: np.ndarray | None = None) -> 
     r = SSIM_RADIUS
     inner = region[r:-r, r:-r]
     return float(values[inner].mean()) if inner.any() else 0.0
+
+
+def mask_scores(pred: np.ndarray, truth: np.ndarray) -> dict[str, float]:
+    """IoU, precision, recall and F1 of a bool mask against a reference mask (True = instructor).
+
+    Recall matters most for us: a missed instructor pixel is copied into the board.
+    Two empty masks agree perfectly (all scores 1).
+    """
+    if pred.shape != truth.shape:
+        raise ValueError(f"shape mismatch: {pred.shape} vs {truth.shape}")
+    pred, truth = pred.astype(bool), truth.astype(bool)
+    tp = int(np.count_nonzero(pred & truth))
+    n_pred, n_truth = int(np.count_nonzero(pred)), int(np.count_nonzero(truth))
+    union = n_pred + n_truth - tp
+    precision = tp / n_pred if n_pred else float(n_truth == 0)
+    recall = tp / n_truth if n_truth else float(n_pred == 0)
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {
+        "iou": tp / union if union else 1.0,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+    }
 
 
 def recovered_area(known: np.ndarray, region: np.ndarray | None = None) -> float:
