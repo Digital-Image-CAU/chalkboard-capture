@@ -21,6 +21,7 @@ the bottom does the reading. A part of the pipeline that is not written yet
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import re
 import time
@@ -325,8 +326,13 @@ def cmd_slides(args: argparse.Namespace) -> dict:
     step = args.step or max(1, round(fps / 2))
     truth = read_changes(args.truth)
     tolerance = round(args.tolerance * fps)
+    from chalkboard_capture.slides.detect import extract_slides
+
+    params = {}
+    if "min_frames" in inspect.signature(extract_slides).parameters:
+        params["min_frames"] = round(args.min_duration * fps)  # same rule as the `slides` command
     try:
-        result = evaluate_slides(io.iter_frames(args.video, step=step), truth, tolerance)
+        result = evaluate_slides(io.iter_frames(args.video, step=step), truth, tolerance, **params)
     except NotImplementedError:
         print(f"Stage 1 is {NOT_IMPLEMENTED} in this checkout.")
         return {"error": NOT_IMPLEMENTED}
@@ -375,6 +381,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("truth", help="text file, one slide-change frame index per line")
     p.add_argument("--step", type=int, default=0, help="one frame out of N (default: 0.5 s)")
     p.add_argument("--tolerance", type=float, default=1.0, help="matching tolerance in seconds")
+    p.add_argument("--min-duration", type=float, default=2.0, help="shorter segments are dropped (seconds)")
     p.set_defaults(func=cmd_slides)
 
     def video_options(p: argparse.ArgumentParser) -> None:
