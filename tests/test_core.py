@@ -17,10 +17,45 @@ def test_rgb_to_gray():
     np.testing.assert_allclose(color.rgb_to_gray(rgb), expected, atol=1e-5)
 
 
+def test_rgb_to_gray_keeps_gray_and_dtype():
+    # A gray image passes through unchanged; an RGB image gives float32 (H, W).
+    assert color.rgb_to_gray(IMG) is IMG
+    rgb = RNG.random((5, 6, 3), dtype=np.float32)
+    out = color.rgb_to_gray(rgb)
+    assert out.shape == (5, 6) and out.dtype == np.float32
+
+
+def test_invert():
+    # 0 <-> 1, applying it twice gives the input back, dtype is preserved.
+    np.testing.assert_array_equal(color.invert(np.array([0.0, 1.0], np.float32)), [1.0, 0.0])
+    np.testing.assert_allclose(color.invert(color.invert(IMG)), IMG, atol=1e-6)
+    assert color.invert(IMG).dtype == np.float32
+
+
 def test_box_mean():
     r = 3
     expected = cv2.blur(IMG, (2 * r + 1, 2 * r + 1))
     np.testing.assert_allclose(filters.box_mean(IMG, r)[B:-B, B:-B], expected[B:-B, B:-B], atol=1e-5)
+
+
+def test_integral_image():
+    # S[y, x] is the sum of img[:y, :x], with a leading row and column of zeros.
+    s = filters.integral_image(IMG)
+    assert s.shape == (IMG.shape[0] + 1, IMG.shape[1] + 1) and s.dtype == np.float64
+    assert not s[0].any() and not s[:, 0].any()
+    np.testing.assert_allclose(s[-1, -1], IMG.sum(dtype=np.float64), rtol=1e-9)
+    np.testing.assert_allclose(s[7, 11], IMG[:7, :11].sum(dtype=np.float64), rtol=1e-9)
+
+
+def test_box_mean_shapes_and_borders():
+    # Color images are filtered per channel, radius 0 is the identity,
+    # and a constant image stays constant, borders included.
+    rgb = RNG.random((20, 30, 3), dtype=np.float32)
+    out = filters.box_mean(rgb, 2)
+    assert out.shape == rgb.shape and out.dtype == np.float32
+    np.testing.assert_allclose(out[..., 1], filters.box_mean(rgb[..., 1], 2), atol=1e-6)
+    np.testing.assert_allclose(filters.box_mean(IMG, 0), IMG)
+    np.testing.assert_allclose(filters.box_mean(np.full((10, 12), 0.3, np.float32), 4), 0.3, atol=1e-6)
 
 
 def test_gaussian_blur():
@@ -28,6 +63,39 @@ def test_gaussian_blur():
     expected = cv2.GaussianBlur(IMG, (2 * r + 1, 2 * r + 1), sigma)
     out = filters.gaussian_blur(IMG, sigma, radius=r)
     np.testing.assert_allclose(out[B:-B, B:-B], expected[B:-B, B:-B], atol=1e-4)
+
+
+def test_gaussian_kernel1d():
+    # Odd length 2r+1 (default r = int(4 sigma + 0.5)), sums to 1, symmetric, peak at the center.
+    k = filters.gaussian_kernel1d(1.5)
+    assert len(k) == 2 * int(4 * 1.5 + 0.5) + 1
+    np.testing.assert_allclose(k.sum(), 1.0)
+    np.testing.assert_allclose(k, k[::-1])
+    assert np.argmax(k) == len(k) // 2
+    assert len(filters.gaussian_kernel1d(2.0, radius=3)) == 7
+
+
+def test_convolve2d():
+    # Correlation (no kernel flip) with reflect borders, same as cv2.filter2D, on the whole image.
+    kernel = RNG.random((3, 5)).astype(np.float32)
+    expected = cv2.filter2D(IMG, -1, kernel)
+    np.testing.assert_allclose(filters.convolve2d(IMG, kernel), expected, atol=1e-5)
+
+
+def test_separable_filter_matches_convolve2d():
+    # A separable filter equals a 2D correlation with the outer product of its kernels.
+    k_rows, k_cols = RNG.random(5), RNG.random(3)
+    sep = filters.separable_filter(IMG, k_rows, k_cols)
+    full = filters.convolve2d(IMG, np.outer(k_rows, k_cols))
+    np.testing.assert_allclose(sep, full, atol=1e-5)
+
+
+def test_gaussian_blur_color():
+    # Color images keep their shape and are blurred channel by channel.
+    rgb = RNG.random((20, 30, 3), dtype=np.float32)
+    out = filters.gaussian_blur(rgb, 2.0)
+    assert out.shape == rgb.shape and out.dtype == np.float32
+    np.testing.assert_allclose(out[..., 2], filters.gaussian_blur(rgb[..., 2], 2.0), atol=1e-6)
 
 
 def test_erode_dilate():
@@ -49,3 +117,30 @@ def test_label():
 def test_otsu_bimodal():
     img = np.concatenate([np.full(500, 0.2), np.full(500, 0.8)]).astype(np.float32)
     assert 0.2 < histogram.otsu_threshold(img) < 0.8
+
+
+def test_otsu_matches_opencv():
+    # On 8-bit levels, bin k of our 256-bin histogram is gray level k, and OpenCV's
+    # threshold t means "class 0 = levels <= t", so our value is (t + 1) / 256.
+    u8 = np.concatenate([RNG.normal(70, 15, 3000), RNG.normal(170, 25, 2000)])
+    u8 = np.clip(u8, 0, 255).astype(np.uint8).reshape(50, 100)
+    t, _ = cv2.threshold(u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    assert abs(histogram.otsu_threshold(u8.astype(np.float32) / 255) * 256 - (t + 1)) <= 1
+
+
+def test_histogram():
+    # Every pixel is counted once; 0 goes to the first bin and 1 to the last.
+    h = histogram.histogram(IMG, 16)
+    assert len(h) == 16 and h.sum() == IMG.size
+    np.testing.assert_array_equal(h, np.histogram(IMG, bins=16, range=(0, 1))[0])
+    h = histogram.histogram(np.array([0.0, 1.0], np.float32), 4)
+    np.testing.assert_array_equal(h, [1, 0, 0, 1])
+
+
+def test_stretch():
+    # Percentiles low/high map to 0/1, output is clipped float32; a flat image is unchanged.
+    img = (0.4 + 0.2 * IMG).astype(np.float32)
+    out = histogram.stretch(img, 1, 99)
+    assert out.dtype == np.float32 and out.min() == 0 and out.max() == 1
+    np.testing.assert_allclose(np.percentile(out, [1, 99]), [0, 1], atol=1e-5)
+    np.testing.assert_allclose(histogram.stretch(np.full((4, 4), 0.5, np.float32)), 0.5)
