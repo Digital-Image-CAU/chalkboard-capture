@@ -56,11 +56,16 @@ def cmd_board(args: argparse.Namespace) -> None:
         corners = io.select_points(img)
     else:
         corners = find_corners(img, ask_user=None if args.no_select else io.select_points)
-    if corners is not None:
-        # Straighten the board before enhancing it.
-        img = rectify(img, corners)
-    else:
+    if corners is None:
         print("no board corners: the photo is enhanced as it is")
+    else:
+        try:
+            # Straighten the board before enhancing it.
+            img = rectify(img, corners)
+        except ValueError as error:
+            # Impossible corners (the same corner clicked twice, 3 points on a line):
+            # no homography exists. Keep the photo instead of showing a traceback.
+            print(f"cannot use these corners ({error}): the photo is enhanced as it is")
     out = enhance_board(img, binarize=args.binarize)
     io.write_image(args.output, out)
     print(f"written {args.output}")

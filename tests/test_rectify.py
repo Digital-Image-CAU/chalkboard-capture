@@ -171,3 +171,17 @@ def test_cli_board_negative_corners(tmp_path):
     main(["board", str(src), "-o", str(dst), "--corners=" + ",".join(str(int(v)) for v in cut.ravel())])
     width, height = rectify.output_size(cut)
     assert io.read_image(dst).shape[:2] == (height, width)
+
+
+@pytest.mark.parametrize("bad", [
+    np.array([[60, 40], [60, 40], [400, 320], [80, 300]], np.float64),   # same corner twice
+    np.array([[0, 0], [100, 100], [200, 200], [80, 300]], np.float64),   # 3 points on a line
+])
+def test_cli_board_impossible_corners(tmp_path, monkeypatch, capsys, bad):
+    # Clicked (or typed) corners with no homography: a message, the photo kept, no traceback.
+    monkeypatch.setattr(io, "select_points", lambda img, *a, **k: bad)
+    src, dst = tmp_path / "photo.png", tmp_path / "board.png"
+    io.write_image(src, PHOTO)
+    main(["board", str(src), "-o", str(dst), "--select"])
+    assert io.read_image(dst).shape[:2] == PHOTO.shape[:2]
+    assert "cannot use these corners" in capsys.readouterr().out
