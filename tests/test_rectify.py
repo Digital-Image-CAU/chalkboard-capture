@@ -161,3 +161,13 @@ def test_cli_board_corner_options_exclusive(options, capsys):
         main(["board", "photo.png", *options])
     assert stop.value.code == 2
     assert "not allowed with" in capsys.readouterr().err
+
+
+def test_cli_board_negative_corners(tmp_path):
+    # A board cut by the frame: corners outside the photo, given with "--corners=".
+    src, dst = tmp_path / "photo.png", tmp_path / "board.png"
+    io.write_image(src, PHOTO)
+    cut = np.array([[-40, 40], [420, 70], [400, 320], [-20, 300]], np.float64)
+    main(["board", str(src), "-o", str(dst), "--corners=" + ",".join(str(int(v)) for v in cut.ravel())])
+    width, height = rectify.output_size(cut)
+    assert io.read_image(dst).shape[:2] == (height, width)

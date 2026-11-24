@@ -1,8 +1,12 @@
 """Command-line interface.
 
     python -m chalkboard_capture slides lecture.mp4 -o outputs/slides
-    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize] [--corners x1,y1,...,x4,y4 | --select | --no-select]
+    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize] [--corners=x1,y1,...,x4,y4 | --select | --no-select]
     python -m chalkboard_capture video lecture.mp4 -o outputs/video [--baseline]
+
+Write the corners with "=" (--corners=-40,40,...): a value starting with "-" after a
+space is read by argparse as another option. Negative coordinates are needed when the
+board is cut by the photo frame, which is exactly when the automatic detection fails.
 """
 
 from __future__ import annotations
@@ -25,7 +29,12 @@ def cmd_slides(args: argparse.Namespace) -> None:
 
 
 def parse_corners(text: str) -> np.ndarray:
-    """'x1,y1,x2,y2,x3,y3,x4,y4' (pixels, any order) -> (4, 2) array."""
+    """'x1,y1,x2,y2,x3,y3,x4,y4' (pixels, any order) -> (4, 2) array.
+
+    Corners outside the photo (negative or past the size) are allowed: on the command
+    line, pass them as --corners=-40,40,... (with '=') so argparse does not take
+    '-40,...' for an option.
+    """
     try:
         values = [float(v) for v in text.split(",")]
     except ValueError:
@@ -89,7 +98,8 @@ def main(argv: list[str] | None = None) -> None:
     # others, e.g. --select --no-select).
     corners = p.add_mutually_exclusive_group()
     corners.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
-                         help="board corners in the photo (pixels, any order)")
+                         help="board corners in the photo (pixels, any order); "
+                              "use --corners=X1,... (with '=') when a value is negative")
     corners.add_argument("--select", action="store_true",
                          help="click the 4 board corners instead of detecting them")
     corners.add_argument("--no-select", action="store_true",
