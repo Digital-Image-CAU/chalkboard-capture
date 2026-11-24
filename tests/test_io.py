@@ -33,3 +33,15 @@ def test_display_scale():
     assert io.display_scale((3000, 4000, 3)) == 800 / 3000
     assert io.display_scale((2250, 4000)) == 1280 / 4000
     assert io.display_scale((300, 400, 3)) == 1.0
+
+
+def test_select_points_without_display(monkeypatch, capsys):
+    # Headless OpenCV raises cv2.error when a window is created: no crash, None.
+    import cv2
+
+    def no_display(*args, **kwargs):
+        raise cv2.error("The function is not implemented")
+
+    monkeypatch.setattr(cv2, "namedWindow", no_display)
+    assert io.select_points(np.zeros((40, 60, 3), np.float32)) is None
+    assert "no display" in capsys.readouterr().out

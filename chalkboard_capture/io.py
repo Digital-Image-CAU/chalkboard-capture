@@ -136,6 +136,7 @@ def select_points(img: np.ndarray, n: int = 4, title: str = "select the 4 board 
 
     Left click: add a point. Right click or Backspace: remove the last one.
     Enter or Space: accept (once n points are set). Esc, q or closing the window: cancel (None).
+    Without a display (SSH, CI, headless OpenCV) a message is printed and None is returned.
     Large photos are shown reduced; the clicks are mapped back to full resolution.
     """
     scale = display_scale(img.shape, max_size)
@@ -153,7 +154,13 @@ def select_points(img: np.ndarray, n: int = 4, title: str = "select the 4 board 
         elif event == cv2.EVENT_RBUTTONDOWN and points:
             points.pop()
 
-    cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    try:
+        cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    except cv2.error:
+        # No screen (SSH, CI, opencv-python-headless): nobody can click, so behave
+        # like a cancel instead of crashing; the caller keeps the photo as it is.
+        print("no display available: cannot open the window to click the corners")
+        return None
     cv2.setMouseCallback(title, on_mouse)
     try:
         while True:
