@@ -85,13 +85,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("input")
     p.add_argument("-o", "--output", default="outputs/board.png")
     p.add_argument("--binarize", action="store_true")
-    p.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
-                   help="board corners in the photo (pixels, any order)")
-    p.add_argument("--select", action="store_true",
-                   help="click the 4 board corners instead of detecting them")
-    p.add_argument("--no-select", action="store_true",
-                   help="never open the click window (batch runs): when detection "
-                        "fails, the photo is enhanced as it is")
+    # Three ways to get the corners: only one may be chosen (argparse rejects the
+    # others, e.g. --select --no-select).
+    corners = p.add_mutually_exclusive_group()
+    corners.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
+                         help="board corners in the photo (pixels, any order)")
+    corners.add_argument("--select", action="store_true",
+                         help="click the 4 board corners instead of detecting them")
+    corners.add_argument("--no-select", action="store_true",
+                         help="never open the click window (batch runs): when detection "
+                              "fails, the photo is enhanced as it is")
     p.set_defaults(func=cmd_board)
 
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")

@@ -150,3 +150,14 @@ def test_find_corners_asks_only_on_failure():
     assert len(asked) == 1
     assert rectify.find_corners(blank) is None                  # nobody to ask
     assert rectify.find_corners(blank, lambda img: None) is None  # the person cancelled
+
+
+@pytest.mark.parametrize("options", [["--select", "--no-select"],
+                                     ["--corners", "1,2,3,4,5,6,7,8", "--select"],
+                                     ["--corners", "1,2,3,4,5,6,7,8", "--no-select"]])
+def test_cli_board_corner_options_exclusive(options, capsys):
+    # Only one way to get the corners: argparse stops with an error (exit code 2).
+    with pytest.raises(SystemExit) as stop:
+        main(["board", "photo.png", *options])
+    assert stop.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
