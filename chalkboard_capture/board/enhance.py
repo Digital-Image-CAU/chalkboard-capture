@@ -42,17 +42,21 @@ def strokes_are_bright(gray: np.ndarray, radius: int = 7, mask: np.ndarray | Non
     return bool(bright_tail > -dark_tail)
 
 
-def is_chalkboard(gray: np.ndarray) -> bool:
-    """True if the board is dark (chalkboard), False if bright (whiteboard)."""
+def is_chalkboard(img: np.ndarray) -> bool:
+    """True if the board is dark (chalkboard), False if bright (whiteboard). Gray or RGB.
+
+    Only the sampled pixels are converted to gray, so a full-size RGB photo costs
+    about as much as a 1000-pixel one.
+    """
     # Decide from the stroke polarity rather than the board brightness: a green or
     # gray chalkboard can be as bright as a whiteboard, but chalk is always
     # brighter than its board and marker always darker.
     # Use the central half of the image, where the board usually is, subsampled
     # to about 1000 pixels on the long side for speed.
-    height, width = gray.shape
-    center = gray[height // 4: height - height // 4, width // 4: width - width // 4]
-    step = max(1, max(center.shape) // 1000)
-    center = center[::step, ::step].astype(np.float32, copy=False)
+    height, width = img.shape[:2]
+    center = img[height // 4: height - height // 4, width // 4: width - width // 4]
+    step = max(1, max(center.shape[:2]) // 1000)
+    center = color.rgb_to_gray(center[::step, ::step]).astype(np.float32, copy=False)
     return strokes_are_bright(center, 7)
 
 

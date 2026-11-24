@@ -202,15 +202,19 @@ def detect_board(img: np.ndarray, chalkboard: bool | None = None) -> np.ndarray 
     (multi-panel boards), or when no candidate is convincing: a wrong quad would warp
     the board, while None only means "use the photo as it is / ask the user".
     """
-    rgb = img if img.ndim == 3 else np.repeat(img[..., None], 3, axis=2)
+    # The board type needs thin strokes, so it is not decided on the 400-pixel copy
+    # (chalk is blurred away there); is_chalkboard samples the photo itself and only
+    # converts the pixels it uses to gray.
     if chalkboard is None:
-        chalkboard = enhance.is_chalkboard(color.rgb_to_gray(rgb))
+        chalkboard = enhance.is_chalkboard(img)
     # The board is the largest structure of the photo: a 400-pixel copy is enough
     # and makes every step below cheap.
     factor = max(1, int(np.ceil(max(img.shape[:2]) / _DETECT_LONG_SIDE)))
-    small = filters.downsample_mean(rgb.astype(np.float32, copy=False), factor)
-    smooth = _smooth(small)
+    small = filters.downsample_mean(img.astype(np.float32, copy=False), factor)
+    if small.ndim == 2:
+        small = np.repeat(small[..., None], 3, axis=2)
     gray = color.rgb_to_gray(small)
+    smooth = _smooth(small)
     gradient = _color_gradient(smooth)
 
     best, best_area = None, 0.0
