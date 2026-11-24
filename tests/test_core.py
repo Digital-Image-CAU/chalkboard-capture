@@ -67,6 +67,22 @@ def test_gaussian_blur():
     np.testing.assert_allclose(out[B:-B, B:-B], expected[B:-B, B:-B], atol=1e-4)
 
 
+def test_downsample_mean():
+    # Same as OpenCV INTER_AREA when the size divides; partial blocks at the end are kept
+    # (edge replicated); color channels are averaged separately.
+    out = filters.downsample_mean(IMG, 5)
+    assert out.shape == (8, 10) and out.dtype == np.float32
+    np.testing.assert_allclose(out, cv2.resize(IMG, (10, 8), interpolation=cv2.INTER_AREA), atol=1e-6)
+    odd = filters.downsample_mean(IMG[:39, :47], 4)
+    assert odd.shape == (10, 12)
+    # Last block: rows 36-38 and columns 44-46, the last row / column counted twice.
+    last = IMG[[36, 37, 38, 38]][:, [44, 45, 46, 46]]
+    np.testing.assert_allclose(odd[-1, -1], last.mean(), rtol=1e-5)
+    rgb = RNG.random((20, 30, 3), dtype=np.float32)
+    np.testing.assert_allclose(filters.downsample_mean(rgb, 2)[..., 1],
+                               filters.downsample_mean(rgb[..., 1], 2), atol=1e-6)
+
+
 def test_gaussian_kernel1d():
     # Odd length 2r+1 (default r = int(4 sigma + 0.5)), sums to 1, symmetric, peak at the center.
     k = filters.gaussian_kernel1d(1.5)

@@ -30,14 +30,6 @@ _CONTINUE_COLOR_TOL = 0.1
 _CONTINUE_MAX = 0.3
 
 
-def _downsample_color(img: np.ndarray, factor: int) -> np.ndarray:
-    """Block mean over factor x factor blocks (the last partial blocks are dropped)."""
-    height, width = img.shape[0] // factor * factor, img.shape[1] // factor * factor
-    channels = img.shape[2] if img.ndim == 3 else 1
-    blocks = img[:height, :width].reshape(height // factor, factor, width // factor, factor, channels)
-    return blocks.mean(axis=(1, 3), dtype=np.float32)
-
-
 def _smooth(small: np.ndarray) -> np.ndarray:
     """Erase strokes and texture, keep large uniform areas and their edges."""
     out = np.empty_like(small)
@@ -200,9 +192,7 @@ def _is_board(quad: np.ndarray | None, region: np.ndarray, smooth: np.ndarray,
         return False
     # The writing inside must have the polarity of the board type (chalk brighter
     # than its board, marker darker): rejects floors, doors and windows.
-    detail = (gray - filters.box_mean(gray, 3))[inside]
-    dark_tail, bright_tail = np.percentile(detail, [0.5, 99.5])
-    return bool(bright_tail > -dark_tail) == chalkboard
+    return enhance.strokes_are_bright(gray, 3, mask=inside) == chalkboard
 
 
 def detect_board(img: np.ndarray, chalkboard: bool | None = None) -> np.ndarray | None:
@@ -218,7 +208,7 @@ def detect_board(img: np.ndarray, chalkboard: bool | None = None) -> np.ndarray 
     # The board is the largest structure of the photo: a 400-pixel copy is enough
     # and makes every step below cheap.
     factor = max(1, int(np.ceil(max(img.shape[:2]) / _DETECT_LONG_SIDE)))
-    small = _downsample_color(rgb.astype(np.float32, copy=False), factor)
+    small = filters.downsample_mean(rgb.astype(np.float32, copy=False), factor)
     smooth = _smooth(small)
     gray = color.rgb_to_gray(small)
     gradient = _color_gradient(smooth)
