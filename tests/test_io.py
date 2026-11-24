@@ -26,3 +26,10 @@ def test_video_roundtrip(tmp_path):
     assert (info.width, info.height) == (48, 32)
     read = list(io.iter_frames(tmp_path / "v.mp4", step=3))
     assert [i for i, _ in read] == [0, 3, 6, 9]
+
+
+def test_display_scale():
+    # Large photos are reduced to fit the screen, small ones are shown as they are.
+    assert io.display_scale((3000, 4000, 3)) == 800 / 3000
+    assert io.display_scale((2250, 4000)) == 1280 / 4000
+    assert io.display_scale((300, 400, 3)) == 1.0
