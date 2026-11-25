@@ -129,10 +129,43 @@ Dictionaries are copies; `last_background` is a copy at the processing resolutio
 |---|---:|---:|---:|---:|---:|
 | P1: default validated preset | .12 | 3 | 9 | .01 | 5 |
 | P2: stronger region preservation | .12 | 1 | 15 | .02 | 5 |
+| P3: experimental board reference, P1 base cleanup | .12 | 3 | 9 | .01 | 5 |
 
 P2's opening size 1 is an identity operation. Select a preset when constructing a
-new object; runtime setting changes are not part of the API. P3 remains an
-experimental configuration and is not a production preset.
+new object; runtime setting changes are not part of the API. The opt-in offline
+`preset="P3"` uses P1 cleanup plus a scene-local board reference. This is **not**
+the historical lower-threshold parameter sweep also called P3. P1 remains the default.
+
+P3 learns pixels that are stable across processed observations and corroborated
+by an ordinary same-scene end frame or by the local median outside P1. Neither
+the end frame nor the first frame is assumed clean. A thick component in the
+tracked/P1 region needs current board contrast and either motion in P1 or overlap
+with an acquired component. Where no reliable reference exists P3 retains P1.
+Previously tracked pixels can veto P1 on a confirmed return to the reference.
+The end observation costs at most one extra reader request per scene. A cut
+discards all state. Unseen board, camera motion, broad edits, and similar board
+and clothing colors remain ambiguous.
+
+Reproduce the separate native-resolution, step-5 comparison from the repository root:
+
+```sh
+.venv/bin/python -B experiments/jiwon/evaluate_mask_refinement.py \
+  --output outputs/stage3/mask_refinement/reproduction \
+  outputs/stage3/synthetic_v2/full/stationary_long outputs/stage3/synthetic_v2/preview/moving_long \
+  outputs/stage3/synthetic/{writing,erasing,lecture,leaving,low_contrast,illumination}
+.venv/bin/python -B experiments/jiwon/evaluate_mask_refinement.py --memory-only \
+  --output outputs/stage3/mask_refinement/memory_reproduction outputs/stage3/synthetic_v2/full/stationary_long
+```
+
+Each run requires fresh scenario output directories. `summary.csv` contains pooled
+pixel metrics, the longest GT-present/zero-TP run on the sampling grid (seconds),
+FP after the last visible instructor, and masked visible added-chalk pixel counts
+relative to the initial board. Contamination uses the existing final stable board
+segment proxy, not an actual reconstruction. Timing covers `mask_frame`, including
+reader calls but excluding GT analysis and target decoding. Scene board-state
+bytes count the retained anchor even when also cached; `memory.csv` separately
+measures traced peak allocations, including reader temporaries. `comparison.png`
+shows frame, GT, P1, P2, P3 from left to right (green TP, red FP, blue FN).
 
 The default processing size is `(width, height) = (640, 360)`. NumPy
 nearest-neighbor indexing resizes inputs and samples; the bool result is mapped
@@ -288,6 +321,86 @@ median; random access and new median calculations remain important costs.
 
 ## Experimental evaluation
 
+### Paired board-reference P3 review on real videos
+
+From the repository root, use a fresh output directory. This processes the
+entire source timeline, not just the contact-sheet frames:
+
+```sh
+out=outputs/stage3/mask_refinement/real_video_reproduction
+for clip in clipB clipA short long; do
+  .venv/bin/python -B experiments/jiwon/compare_real_masks.py "$clip" --output "$out" || exit 1
+done
+.venv/bin/python -B experiments/jiwon/report_real_masks.py --output "$out"
+```
+
+The lossless 640x360 grid matches the production nearest-neighbor sampling map
+for these integer-scale sources. Timings exclude source preparation and image
+export. The board-writing rectangles include background; torso-patch coverage is
+not silhouette coverage. The short green dropouts in LectureMath Long are
+isolated identically for both presets. Keep AccessMath materials internal.
+
+### Final decision: keep P1 as the default
+
+The accepted offline P3 is the board-reference implementation from `286a72c`.
+Its detector SHA-256 matches the four saved real-video source manifests:
+`9fe07023bedc081aee21d53c685b58370884e3efd0d6f445b71c0182fd9645e8`.
+Neither of the following rejected candidates is part of that implementation.
+
+**Synthetic benchmark.** The eight saved V1/V2 scenarios provide exact person
+masks. Each preset processed the same 384 scheduled frames, with full history
+and native processing size: V2 `stationary_long` is 640x360 at 30 fps and the
+available `moving_long` preview is 320x180 at 10 fps. Use `validated/`, not
+intermediate runs, under `outputs/stage3/mask_refinement/`.
+
+| Metric | P1 | P2 | P3 |
+|---|---:|---:|---:|
+| Pooled person IoU, all eight scenarios | .370699 | .371303 | .682610 |
+| Recall during the 15 s stationary phase | 0 | 0 | .999997 |
+| Moving-phase IoU, `moving_long` | .619146 | .633400 | .760455 |
+| Visible added-chalk pixels masked (125111 pixel observations) | 78308 | 90095 | 56987 |
+| `low_contrast` pooled IoU | .020353 | 0 | .018177 |
+
+**Real-video review.** Each preset processed 5844 identical scheduled frames:
+AccessMath clipB (480), clipA (312), LectureMath Short (721), Long (4331).
+The AccessMath parent was not counted separately. In clipB f1050-1350 the
+existing torso probe was at least half covered in 17/61 frames with P1 and
+61/61 with P3. This is a 10 s writing interval, not 15 s of complete stillness.
+The trade-off was visible after departure: across four verified empty clipB
+frames FP pixels increased from 20598 (P1) to 25419 (P3); across eight empty
+clipA frames they increased from 6508 to 9965. At clipB f2250 the exposed
+writing rectangle was masked over 166 vs 994 of 3572 pixels. A hand is still
+visible at the left edge, so this is not an absent frame or a stroke-level
+error count. On LectureMath Short, P3 also extended onto exposed board at
+f1750 and f3500. Larger masks can preserve a torso and obscure writing at the
+same time. Do not rank real-video segmentation accuracy by predicted area.
+
+**Why two proposed fixes were rejected.**
+
+| Candidate | Improvement | Acceptance failure |
+|---|---|---|
+| Final release veto | Empty clipB f450 fell from 6788 to 6642 FP pixels; the f1200 torso probe stayed covered. | Synthetic writing FN increased from 39938 to 43745 and erasing FN from 2447 to 6533. Matching stored board and end-frame colors is not proof of absence. |
+| Component validation | Empty clipB f450 fell from 6788 to 0 FP pixels; synthetic stationary recall was unchanged. | Moving-phase IoU fell from .760455 to .756412. The gate removed 1490 additional instructor pixel observations on `moving_long` and did not improve the f2250 writing rectangle. |
+
+The strict expected failure in `tests/test_offline_mask.py` records the remaining
+cleanup/release defect; it is not evidence that the final veto shipped.
+`component_validation.py` and its candidate-only tests are isolated research
+artifacts, not dependencies of the detector or of the accepted benchmarks.
+
+**Assets and evidence.** The reproduction commands above require locally
+available inputs (see [synthetic data](SYNTHETIC_DATA.md)); they do not download
+the videos. Keep generated frames, videos, measurements and HTML under the
+Git-ignored `outputs/` tree. Use `validated/` and `validated_memory/` for the
+accepted synthetic run, `real_video/report.html` for the paired real review,
+and `release_veto/decision.txt` and `component_validation/decision.txt` for the
+negative results, all relative to `outputs/stage3/mask_refinement/`.
+AccessMath excerpts are from the same lecture, not independent lectures;
+its source notice limits use to internal testing. Preserve LectureMath attribution
+as recorded in `data/stage3/lecturemath/SOURCES.txt`. LectureMath board binaries
+are not person masks, and speaker polygon semantics and frame alignment are
+unverified. The 50-frame annotation checklist is a review queue, not ground truth.
+
+### Historical background and parameter sweeps
 These experiments used representative frames, not fully annotated mask sequences.
 Visual observations and descriptive mask areas are separate from runtime and
 memory measurements. No IoU, Precision, Recall, or Accuracy was computed without
@@ -317,7 +430,7 @@ side is missing. All new methods use future frames and are offline.
   combinations. P1 retains stronger stroke rejection. P2 preserves some body
   regions through opening1/closing15, but can increase absent-frame masking and
   discard small components through area ratio .02. P2 is optional, not universally
-  superior. P3's lower threshold remains experimental.
+  superior. The historical lower-threshold "P3" is not the board-reference preset.
 - **LectureMath Short/Long:** ten Short and seven Long representatives tested
   different instructor/board/lighting conditions. P1 generally masked less writing;
   P2 recovered some missing head/torso regions. Long f0 exposed contamination from
