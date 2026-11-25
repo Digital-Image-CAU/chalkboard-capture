@@ -109,6 +109,80 @@ def test_stationary_instructor_can_still_be_absorbed():
     assert not masker(frames[0]).any()
 
 
+def run_sequence(frames, preset, **kwargs):
+    masker, _ = make(frames, preset=preset, processing_size=frames.shape[1:3][::-1], **kwargs)
+    return np.stack([masker.mask_frame(i, frame) for i, frame in enumerate(frames)])
+
+
+def test_p3_acquires_holds_moves_and_releases_without_masking_writing():
+    frames = np.full((34, 48, 64, 3), .2, np.float32)
+    frames[4:26, 12:42, 8:24] = .85
+    frames[26:30, 12:42, 33:49] = .85
+    frames[26:, 23, 8:24] = .9
+    p3 = run_sequence(frames, "P3")
+    assert not p3[:3, :, 45:].any()
+    assert p3[4:26, 15:37, 9:23].mean() > .90
+    assert p3[26:30, 15:37, 34:48].all()
+    assert not p3[31:].any()
+    np.testing.assert_array_equal(run_sequence(frames, "P3"), p3)
+    for preset in ("P1", "P2"):
+        assert not run_sequence(frames, preset)[15].any()
+
+
+def test_p3_does_not_acquire_without_board_evidence_or_from_a_thin_edit():
+    frames = np.full((20, 32, 40, 3), .2, np.float32)
+    frames[:, 5:29, 4:15] = .8
+    frames[8:12, 7, 19:36] = .9
+    masks = run_sequence(frames, "P3")
+    assert not masks[:, 12:27, 6:13].any()
+    assert not masks[9:12, 7, 19:36].any()
+
+
+def test_p3_erasure_and_exposure_do_not_leave_a_persistent_body():
+    frames = np.full((24, 32, 40, 3), .3, np.float32)
+    frames[:6, 4:24, 6:25] = .85
+    frames[13:] *= .45
+    masks = run_sequence(frames, "P3")
+    assert not masks[8:12].any()
+    assert not masks[17:].any()
+
+
+def test_p3_scene_reset_and_low_contrast_fallback():
+    frames = np.full((24, 32, 40, 3), .2, np.float32)
+    frames[3:10, 6:29, 8:22] = .65
+    frames[12:, 5:28, 12:26] = .24
+    together = run_sequence(frames, "P3", scene_boundaries=[12])
+    np.testing.assert_array_equal(together[12:], run_sequence(frames[12:], "P3"))
+    np.testing.assert_array_equal(together[12:], run_sequence(frames[12:], "P1"))
+
+
+def test_p3_holds_when_scene_end_is_occluded_and_clothing_has_low_contrast():
+    frames = np.full((42, 32, 48, 3), .3, np.float32)
+    frames[16:, 4:29, 12:28] = .39
+    frames[16:, 4:16, 12:28] = .8
+    masks = run_sequence(frames, "P3")
+    # The low-contrast torso is below P1's threshold, but the acquired
+    # upper body must not disappear even when the final frame contains it.
+    assert masks[20:, 5:15, 13:27].all()
+    assert not run_sequence(frames, "P1")[-1].any()
+
+
+def test_p3_anchor_reader_failure_is_retryable():
+    frames = np.zeros((18, 8, 8, 3), np.float32)
+    fail = True
+    def read(index):
+        if index == 17 and fail:
+            raise OSError("anchor unavailable")
+        return index, frames[index]
+    masker = OfflineInstructorMasker(read, fps=1, frame_count=18, step=1,
+                                    processing_size=(8, 8), preset="P3")
+    with pytest.raises(OSError, match="anchor unavailable"):
+        masker.mask_frame(0, frames[0])
+    assert masker.next_frame_index == 0
+    fail = False
+    assert not masker.mask_frame(0, frames[0]).any()
+
+
 def test_resizing_returns_native_shape_dtype_and_does_not_modify_input():
     frames = np.zeros((5, 16, 24, 3), np.float32)
     frames[2, 4:12, 8:16] = 1
@@ -262,7 +336,7 @@ def test_failed_cleanup_does_not_advance(monkeypatch):
     {"start": -1}, {"start": 4}, {"stop": 0}, {"stop": 5},
     {"radius_seconds": 0}, {"radius_seconds": np.nan},
     {"max_samples": 0}, {"max_samples": 21}, {"max_samples": 2.0},
-    {"cache_size": 0}, {"preset": "P3"}, {"preset": None},
+    {"cache_size": 0}, {"preset": "unknown"}, {"preset": None},
     {"processing_size": (0, 8)}, {"processing_size": (8,)}, {"processing_size": "640x360"},
     {"scene_boundaries": [2, 1]}, {"scene_boundaries": [2, 2]},
     {"scene_boundaries": [-1]}, {"scene_boundaries": [5]}, {"scene_boundaries": None},
