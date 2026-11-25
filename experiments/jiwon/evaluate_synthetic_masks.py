@@ -64,15 +64,29 @@ class TimedReader:
             self.calls += 1
 
 
+class PackedMasks:
+    """Read-only list of bool masks stored bit-packed (8x less memory than a list of bool arrays)."""
+
+    def __init__(self, masks, shape: tuple[int, int]):
+        self.shape = shape
+        self._packed = [pack(m) for m in masks]
+
+    def __len__(self) -> int:
+        return len(self._packed)
+
+    def __getitem__(self, index: int) -> np.ndarray:
+        return unpack(self._packed[index], self.shape)
+
+
 class ScenarioData:
-    """One saved scenario: frames (lazy), all GT masks, and clean boards by state."""
+    """One saved scenario: frames (lazy), all GT masks (bit-packed), and clean boards by state."""
 
     def __init__(self, directory: Path):
         self.name = directory.name
         self.seq = sl.load_sequence(directory)
         self.meta = self.seq.metadata["frames"]
         self.shape = (self.seq.height, self.seq.width)
-        self.gt = [self.seq.mask(i) for i in range(self.seq.frame_count)]
+        self.gt = PackedMasks((self.seq.mask(i) for i in range(self.seq.frame_count)), self.shape)
         self._boards: dict[int, np.ndarray] = {}
 
     def board_state(self, state: int) -> np.ndarray:
@@ -486,7 +500,8 @@ def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, default=Path("outputs/stage3/synthetic"))
     parser.add_argument("--output", type=Path, default=Path("outputs/stage3/synthetic_eval"))
-    parser.add_argument("--scenarios", nargs="+", default=list(sl.SCENARIOS), choices=sl.SCENARIOS)
+    parser.add_argument("--scenarios", nargs="+", default=list(sl.SCENARIOS),
+                        help="scenario folders under --data (V1 names by default; any saved V1/V2 scenario works)")
     parser.add_argument("--steps", nargs="+", type=int, default=[5, 1], help="evaluation grids; the first is the primary one")
     parser.add_argument("--processing-size", nargs=2, type=int, default=None, metavar=("W", "H"),
                         help="masker processing size (default: the native data size)")
@@ -494,6 +509,9 @@ def main(argv=None) -> None:
     parser.add_argument("--worst", type=int, default=10, help="lowest-IoU frames listed per preset")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
+    missing = [sc for sc in args.scenarios if not (args.data / sc / "metadata.json").is_file()]
+    if missing:
+        parser.error(f"no saved scenario (metadata.json) for: {', '.join(missing)} under {args.data}")
 
     out = args.output
     if out.exists() and any(out.iterdir()) and not args.force:
