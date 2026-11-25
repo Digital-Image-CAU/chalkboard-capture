@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -113,6 +113,8 @@ class Plan:
     board: BoardModel
     specs: list[FrameSpec]
     contrast: float | None
+    # Optional instructor renderer (pose, (H, W)) -> (alpha, premultiplied RGB, info); None = procedural figure.
+    renderer: Callable | None = None
 
 
 @dataclass
@@ -337,7 +339,8 @@ def iter_synthetic_frames(plan: Plan) -> Iterator[SyntheticFrame]:
             premultiplied = np.zeros(shape + (3,), np.float32)
             info = None
         else:
-            alpha, premultiplied, info = render_instructor(spec.pose, shape, palette, config.edge_width)
+            alpha, premultiplied, info = (render_instructor(spec.pose, shape, palette, config.edge_width)
+                                          if plan.renderer is None else plan.renderer(spec.pose, shape))
         mask = alpha > 0
         light = illumination_field(shape, spec.illumination)
         composite = (current_board * (1.0 - alpha[..., None]) + premultiplied) * light[..., None]
@@ -399,6 +402,22 @@ def save_sequence(scenario: str, config: SyntheticConfig, out_dir: str | Path, *
     if out.exists() and any(out.iterdir()) and not force:
         raise FileExistsError(f"{out} is not empty; choose another directory or pass force=True")
     plan = build_plan(scenario, config)
+    return save_plan(plan, out, description=DESCRIPTIONS[scenario], config_dict=asdict(config), video=video, force=True)
+
+
+def save_plan(plan: Plan, out_dir: str | Path, *, description: str, config_dict: dict,
+              schema_version: int = SCHEMA_VERSION, extra: dict | None = None, video: bool = False,
+              force: bool = False) -> dict:
+    """Render a plan sequentially and write it in the layout described in ``save_sequence``.
+
+    ``config_dict`` is stored as ``metadata["config"]`` and must contain width, height, fps,
+    frame_count and seed (the keys used by ``SyntheticSequence``). ``extra`` entries are added
+    to the metadata before the per-frame list; V1 passes none, so its files are unchanged.
+    """
+    out = Path(out_dir)
+    if out.exists() and any(out.iterdir()) and not force:
+        raise FileExistsError(f"{out} is not empty; choose another directory or pass force=True")
+    config = plan.config
     frames_metadata, states, segments = [], {}, []
     first_board = last_board = None
     seen = None
@@ -425,10 +444,10 @@ def save_sequence(scenario: str, config: SyntheticConfig, out_dir: str | Path, *
     io.write_image(out / "board_final.png", last_board)
 
     metadata = {
-        "schema_version": SCHEMA_VERSION,
-        "scenario": scenario,
-        "description": DESCRIPTIONS[scenario],
-        "config": asdict(config),
+        "schema_version": schema_version,
+        "scenario": plan.scenario,
+        "description": description,
+        "config": config_dict,
         "instructor_contrast": 1.0 if plan.contrast is None else plan.contrast,
         "conventions": {
             "image": "float32 RGB in [0, 1], stored as 8-bit PNG (exact round trip)",
@@ -440,6 +459,7 @@ def save_sequence(scenario: str, config: SyntheticConfig, out_dir: str | Path, *
         "groups": [{"name": g.name, "kind": g.kind, "stroke_count": len(g.stroke_ids)} for g in plan.board.groups],
         "board_states": list(states.values()),
         "board_segments": segments,
+        **(extra or {}),
         "frames": frames_metadata,
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")

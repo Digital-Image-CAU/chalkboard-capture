@@ -61,6 +61,8 @@ class Pose:
     left_hand: tuple[float, float] | None = None  # absolute target, None = idle swing
     right_hand: tuple[float, float] | None = None
     tool: str = "none"  # "none", "chalk" or "eraser" (held in the right hand)
+    facing: int = 0  # walking direction for sprites (-1 left, +1 right, 0 unspecified); ignored by the figure
+    sprite_pose: str = ""  # pose of a multi-pose sprite set ("standing", "pointing", ...); ignored by the figure
 
 
 @dataclass(frozen=True)
