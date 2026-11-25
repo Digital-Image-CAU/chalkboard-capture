@@ -10,6 +10,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import OrderedDict, deque
 from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 import numpy as np
 
@@ -184,6 +185,14 @@ class InstructorMasker:
         return result
 
 
+class _BoardState(NamedTuple):
+    board: np.ndarray
+    valid: np.ndarray
+    track: np.ndarray
+    anchor: np.ndarray
+    visited: np.ndarray
+
+
 class OfflineInstructorMasker:
     """D2 background adapter for a single immutable, random-access video source.
 
@@ -221,6 +230,7 @@ class OfflineInstructorMasker:
     _PRESETS = {
         "P1": (0.12, 3, 9, 0.01, 5),
         "P2": (0.12, 1, 15, 0.02, 5),
+        "P3": (0.12, 3, 9, 0.01, 5),
     }
 
     def __init__(
@@ -256,7 +266,7 @@ class OfflineInstructorMasker:
             raise ValueError("max_samples must be <= 20")
         self._cache_size = self._integer("cache_size", cache_size, 1)
         if not isinstance(preset, str) or preset not in self._PRESETS:
-            raise ValueError("preset must be P1 or P2")
+            raise ValueError("preset must be P1, P2 or P3")
         if not isinstance(processing_size, (tuple, list)) or len(processing_size) != 2:
             raise ValueError("processing_size must be (width, height)")
         width = self._integer("processing width", processing_size[0], 1)
@@ -288,6 +298,7 @@ class OfflineInstructorMasker:
         self._cache: OrderedDict[int, tuple[tuple[int, ...], np.ndarray]] = OrderedDict()
         self._last_background: np.ndarray | None = None
         self._last_samples: tuple[int, ...] = ()
+        self._board_state: _BoardState | None = None
 
     @staticmethod
     def _integer(name: str, value: int, minimum: int) -> int:
@@ -413,6 +424,55 @@ class OfflineInstructorMasker:
         positions += positions >= omitted
         return tuple(first + int(position) * self._step for position in positions)
 
+    def _refine_board(self, current, previous, baseline, background, anchor, state):
+        """Corroborate board observations; use fresh appearance, not a mask timeout."""
+        from chalkboard_capture.core import components, morphology
+
+        if state is None:
+            board = np.zeros_like(current)
+            valid = np.zeros(baseline.shape, bool)
+            track = valid
+            visited = valid
+        else:
+            board, valid, track, _, visited = state
+
+        stable = (np.zeros_like(valid) if previous is None else
+                  ~difference_mask(current, previous, 0.035))
+        at_anchor = ~difference_mask(current, anchor, 0.035)
+        different = difference_mask(current, board, 0.07)
+        # Large simultaneous changes invalidate temporal evidence (cuts without
+        # annotations, exposure steps, a board being pulled across the camera).
+        disrupted = previous is not None and np.mean(~stable) > 0.45
+        if disrupted:
+            valid = np.zeros_like(valid)
+            track = valid
+            visited = valid
+        # New components need P1 evidence of an actual change, not just a
+        # discrepancy from a stale median. An already tracked body needs no
+        # motion but must continue to disagree with the board.
+        search = valid & different & (track | baseline)
+        if search.any():
+            core = morphology.opening(search, max(3, self._cleanup["open_size"]))
+            labels, count = components.label(core)
+            supported = components.areas(labels[track | (baseline & ~stable)], count) > 0
+            supported[0] = False
+            held = clean_mask(supported[labels], **self._cleanup)
+        else:
+            held = np.zeros_like(valid)
+        # Reconstruct only observed deviations. Do not extend a stale bounding
+        # box into a region that already looks like the board again.
+        visited = visited | held
+        returned = visited & valid & ~different & at_anchor
+        # At small processing sizes P1's opening scales to identity. Keep
+        # isolated one-pixel strokes out of trustworthy board regions only.
+        body = morphology.opening(baseline, 3) if self._cleanup["open_size"] == 1 else baseline
+        result = (baseline & ~valid) | (body & ~returned) | (held & valid)
+        agrees_with_median = ~difference_mask(current, background, 0.035)
+        learn = stable & ~held & (at_anchor | (~baseline & agrees_with_median))
+        next_board = board.copy()
+        np.copyto(next_board, current, where=learn[..., None])
+        return result, _BoardState(next_board, valid | learn, held, anchor, visited)
+
     def mask_frame(self, frame_index: int, frame: np.ndarray) -> np.ndarray:
         """Preferred indexed path; reject omissions/reordering before processing.
 
@@ -430,6 +490,7 @@ class OfflineInstructorMasker:
         current = self._resize(frame, self._processing_shape)
         indices = self.sample_indices(index)
         scene = self._scene(index)
+        next_board_state = None
         if indices:
             if indices == self._last_samples and self._last_background is not None:
                 background = self._last_background
@@ -445,6 +506,16 @@ class OfflineInstructorMasker:
             if previous is not None:
                 changed |= difference_mask(current, previous, self._threshold)
             result = clean_mask(changed, **self._cleanup)
+            if self._preset == "P3":
+                state = self._board_state if self._prev_scene == scene else None
+                # One ordinary scene-end observation, not a clean-board prior.
+                # It can corroborate repeated pixels even if D2 ghosts cover
+                # them before entry. Never compare across a cut.
+                last = self._scenes[scene + 1] - 1
+                last -= (last - index) % self._step
+                anchor = (state.anchor if state is not None else
+                          current if index == last else self._read_processed(last, shape))
+                result, next_board_state = self._refine_board(current, previous, result, background, anchor, state)
         else:
             background = None
             result = np.ones(self._processing_shape, dtype=bool)
@@ -453,6 +524,7 @@ class OfflineInstructorMasker:
         self._source_shape = shape
         self._prev = current
         self._prev_scene = scene
+        self._board_state = next_board_state
         self._last_samples = indices
         self._last_background = background
         self._next += self._step
