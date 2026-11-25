@@ -131,8 +131,40 @@ Dictionaries are copies; `last_background` is a copy at the processing resolutio
 | P2: stronger region preservation | .12 | 1 | 15 | .02 | 5 |
 
 P2's opening size 1 is an identity operation. Select a preset when constructing a
-new object; runtime setting changes are not part of the API. P3 remains an
-experimental configuration and is not a production preset.
+new object; runtime setting changes are not part of the API. The opt-in offline
+`preset="P3"` uses P1 cleanup plus a scene-local board reference. This is **not**
+the historical lower-threshold parameter sweep also called P3. P1 remains the default.
+
+P3 learns pixels that are stable across processed observations and corroborated
+by an ordinary same-scene end frame or by the local median outside P1. Neither
+the end frame nor the first frame is assumed clean. A thick component in the
+tracked/P1 region needs current board contrast and either motion in P1 or overlap
+with an acquired component. Where no reliable reference exists P3 retains P1.
+Previously tracked pixels can veto P1 on a confirmed return to the reference.
+The end observation costs at most one extra reader request per scene. A cut
+discards all state. Unseen board, camera motion, broad edits, and similar board
+and clothing colors remain ambiguous.
+
+Reproduce the separate native-resolution, step-5 comparison from the repository root:
+
+```sh
+.venv/bin/python -B experiments/jiwon/evaluate_mask_refinement.py \
+  --output outputs/stage3/mask_refinement/reproduction \
+  outputs/stage3/synthetic_v2/full/stationary_long outputs/stage3/synthetic_v2/preview/moving_long \
+  outputs/stage3/synthetic/{writing,erasing,lecture,leaving,low_contrast,illumination}
+.venv/bin/python -B experiments/jiwon/evaluate_mask_refinement.py --memory-only \
+  --output outputs/stage3/mask_refinement/memory_reproduction outputs/stage3/synthetic_v2/full/stationary_long
+```
+
+Each run requires fresh scenario output directories. `summary.csv` contains pooled
+pixel metrics, the longest GT-present/zero-TP run on the sampling grid (seconds),
+FP after the last visible instructor, and masked visible added-chalk pixel counts
+relative to the initial board. Contamination uses the existing final stable board
+segment proxy, not an actual reconstruction. Timing covers `mask_frame`, including
+reader calls but excluding GT analysis and target decoding. Scene board-state
+bytes count the retained anchor even when also cached; `memory.csv` separately
+measures traced peak allocations, including reader temporaries. `comparison.png`
+shows frame, GT, P1, P2, P3 from left to right (green TP, red FP, blue FN).
 
 The default processing size is `(width, height) = (640, 360)`. NumPy
 nearest-neighbor indexing resizes inputs and samples; the bool result is mapped
