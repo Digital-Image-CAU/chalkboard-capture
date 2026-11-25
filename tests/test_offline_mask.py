@@ -183,6 +183,32 @@ def test_p3_anchor_reader_failure_is_retryable():
     assert not masker.mask_frame(0, frames[0]).any()
 
 
+@pytest.fixture
+def revealed_board_sequence():
+    frames = np.full((32, 48, 64, 3), .2, np.float32)
+    gt = np.zeros(frames.shape[:3], bool)
+    gt[4:27, 8:40, 10:38] = True
+    # A change in arm position exposes a small patch of previously seen board.
+    gt[7:27, 15:19, 18:23] = False
+    frames[gt] = .8
+    # Similar to the board, but not corroborated by the independent end frame.
+    frames[4:27, 26:30, 20:24] = .25
+    pred = run_sequence(frames, "P3", fps=1)
+    return pred, gt
+
+
+def test_p3_preserves_stationary_torso_and_board_like_shirt(revealed_board_sequence):
+    pred, gt = revealed_board_sequence
+    assert pred[6:27][gt[6:27]].all()
+    assert not pred[28:].any()
+
+
+@pytest.mark.xfail(strict=True, reason="Cleanup refills returned board; unconditional final veto loses instructor pixels")
+def test_p3_cleanup_leaves_revealed_board_unmasked(revealed_board_sequence):
+    pred, gt = revealed_board_sequence
+    np.testing.assert_array_equal(pred[7:27, 15:19, 18:23], gt[7:27, 15:19, 18:23])
+
+
 def test_resizing_returns_native_shape_dtype_and_does_not_modify_input():
     frames = np.zeros((5, 16, 24, 3), np.float32)
     frames[2, 4:12, 8:16] = 1
