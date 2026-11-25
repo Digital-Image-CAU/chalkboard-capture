@@ -133,3 +133,118 @@ failure comparison). Grid `step5` evaluates every 5th frame (default masker grid
 every frame. Empty-GT frames: IoU/F1 = 1 if the prediction is also empty, precision is undefined for an
 empty prediction, recall and FNR are undefined for an empty GT; pooled, frame-mean and scenario-mean
 aggregates are reported separately. Use `--force` to overwrite an existing output folder.
+
+## V2 (P0): real board photographs and long timelines
+
+V2 keeps the V1 instructor, compositor, writer and reader, and adds real board photographs and
+30-second scenarios. V1 scenarios, files and evaluation results are unchanged (`save_sequence` now
+delegates to `save_plan`; regenerated V1 files are byte-identical to the previous ones).
+
+| File | Purpose |
+|---|---|
+| `synthetic_assets.py` | Board-photo manifest, source/license verification against the saved `SOURCES` files, crop, NumPy area resize |
+| `synthetic_lecture_v2.py` | `SyntheticConfigV2`, `PhotoBoard`, `moving_long` / `stationary_long` timelines, `save_sequence_v2`, `verify_saved_sequence` |
+| `generate_synthetic_lecture_v2.py` | `assets` (contact sheet) and `generate` sub-commands |
+| `tests/test_synthetic_lecture_v2.py` | V2 tests (data-free core tests; real-asset tests skip without the team data) |
+
+```bash
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py assets
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py generate --scenario all \
+    --width 320 --height 180 --fps 10 --frames 300 --output outputs/stage3/synthetic_v2/preview --verify
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py generate --scenario stationary_long \
+    --output outputs/stage3/synthetic_v2/full --verify
+.venv/bin/python -B experiments/jiwon/evaluate_synthetic_masks.py --data outputs/stage3/synthetic_v2/full \
+    --scenarios stationary_long --output outputs/stage3/synthetic_v2/eval_full
+```
+
+Board assets (all already in `data/`; nothing is downloaded). Each one is checked against its
+`SOURCES.csv` / `SOURCES.txt` entry before use, and its SHA-256 is stored in `metadata.json`.
+
+| Asset | Source file | License | Notes |
+|---|---|---|---|
+| `chalk_black_sparse` (default) | `data/stage2/commons/09_far_small_board_b.jpg` | CC BY-SA 4.0 | Frontal, little writing |
+| `chalk_gray_dense` | `data/stage2/commons/01_faint_chalk_frontal_a.jpg` | CC BY 4.0 | Frontal, dense faint writing |
+| `chalk_green_wide` | `data/stage2/commons/13_green_wide_faint.jpg` | CC BY 2.5 | Two-panel green board |
+| `chalk_brown_cc0` | `data/stage2/commons/12_old_board_frontal.jpg` | CC0 | Worn board, large writing |
+| `whiteboard_accessmath` | `data/stage2/whiteboard_accessmath/01_board_t001s.png` | none stated | Team-internal testing only; do not redistribute |
+
+Credit the authors (see `SOURCES.csv`) when sharing images derived from CC BY / CC BY-SA assets;
+CC BY-SA derivatives keep the same license.
+
+Scenarios (default 640x360, 30 fps, 900 frames = 30 s; all lengths are fractions of the clip):
+
+| Scenario | Timeline |
+|---|---|
+| `moving_long` | Minimum-jerk walks between random waypoints (mean 0.07-0.14 frame widths/s) with 0.4-1.5 s pauses, half of them pointing |
+| `stationary_long` | Enter 13%, raise hand 3%, perfectly still 50% (15 s of 30 s), lower hand 3%, move 10%, stand 5%, leave 10%, absent 6% |
+
+Ground truth and conventions are the V1 ones. The photo (writing included) is the single clean-board
+state of every frame; no erased background is estimated. `metadata.json` has `schema_version: 2` and
+the extra keys `generator`, `background` (provenance), `timeline` (phases) and
+`longest_still_interval`. `verify_saved_sequence` (`generate --verify`) re-renders the scenario from its
+metadata and checks every stored frame, mask and board bit for bit; it writes `validation.json`.
+
+V2 P0 limitations: the instructor is still the procedural V1 figure (no photographic sprite), there is
+no writing or erasing on photo boards, no shadows, illumination change or compression, the instructor
+scale is not calibrated to the writing size of each photo, and the pointing pose raises the hand
+rather than touching the board.
+
+## V2 P1: instructor sprites
+
+`synthetic_sprites.py` adds photographic-sprite support while the procedural figure stays the default
+(`sprite=""`; P0 files are byte-identical). A sprite directory holds `rgb.png` (straight colour),
+`alpha.png` (8-bit grey matte) and `SOURCE.json` (title, author, license, url, redistributable,
+`alpha_provenance`, `alpha_reviewed`, `photographic`, `person_height_m`, `facing`). RGB and alpha are
+separate files because `io.read_image` drops PNG alpha channels.
+
+Ground truth: the sprite is cropped to its silhouette, resized once per sequence (area resampling of
+premultiplied RGB and of alpha; alpha rounded to the 8-bit grid; premultiplied colour clamped to the
+alpha and zeroed where the alpha is zero), optionally mirrored, and placed at integer offsets. The
+compositor blends with that alpha and the mask is `alpha > 0` of the same array, so frames are never
+resampled and every pixel outside the mask is the untouched board.
+
+Alpha provenance policy: `model_prediction` mattes are rejected unless `alpha_reviewed` is true; masks
+predicted by this project's InstructorMasker must never be used. Mattes with detached fragments
+(largest component < 99%) or a person touching the image border are rejected.
+
+Scale: sprite height = `person_height_m / frame_height_m * frame_height * sprite_scale`, feet placed
+`frame_bottom_above_floor_m` below the frame (`BOARD_SCALE` in `synthetic_lecture_v2.py`). These per-board
+values are estimates from writing size and typical board heights, not measurements. With a sprite, poses are
+rigid: walks move horizontally, `flip="auto"` mirrors the sprite to face the walking direction (needs
+`facing` in `SOURCE.json`), and pointing phases show the same still sprite.
+
+```bash
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py make-fixture
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py sprite-qa <sprite_dir>
+.venv/bin/python -B experiments/jiwon/generate_synthetic_lecture_v2.py generate --scenario all --sprite <sprite_dir> \
+    --width 320 --height 180 --fps 10 --frames 300 --output outputs/stage3/synthetic_v2/preview_sprite --verify
+```
+
+No photographic sprite is bundled: the project data contains no person cut-out with a known alpha and
+license. `make-fixture` writes a controlled, non-photographic fixture (the procedural figure on a
+transparent canvas, `photographic: false`) that exercises the pipeline; results with it are not
+photographic-realism results. Tests: `tests/test_synthetic_sprites.py`.
+
+## V2 P1: AI-generated lecturer sprite set (standing, pointing, writing)
+
+`prepare_lecturer_sprites.py` copies three AI-generated lecturer images (OpenAI image generation;
+fictional person, not a photograph of a real person) unchanged into
+`data/synthetic_assets/lecturer_source/`, checks their SHA-256, and writes one sprite per pose to
+`data/synthetic_assets/lecturer_sprites/<pose>/` (both folders are ignored by git). The RGBA PNGs are
+decoded with a small zlib-based decoder because `io.read_image` drops alpha; the decoded RGB is checked
+against `io.read_image`.
+
+Alpha (`alpha_provenance: generator_supplied`, `alpha_reviewed: false`): normalised by the generator's
+opaque level (253), values below 0.125 set to 0 (removes an invisible 1-31/255 fringe that carries a
+dark/reddish halo and scattered specks), largest 8-connected component kept, rounded to 8 bits. RGB is
+unchanged on the retained support and zeroed elsewhere. Mean border colour bias is a diagnostic,
+not proof that every hair or fingertip is halo-free. The matte has not been reviewed by a person,
+so it is the definition of the synthetic person's mask, not an anatomically verified segmentation.
+
+A directory with pose sub-folders is a sprite set (`--sprite data/synthetic_assets/lecturer_sprites`).
+`MultiPoseRenderer` gives all poses the scale of `standing`, puts the feet on the same row and the
+lower-body centroid (rows 40-100% of the silhouette) on `pose.x`; `PHASE_POSES` maps timeline phases
+to poses (`pointing` -> pointing, `writing` -> writing, every other phase -> standing). V2 scenarios have
+no writing phase because photo boards have no writing events yet, so the writing pose is prepared and
+tested but not used in sequences. QA: `outputs/stage3/synthetic_v2/lecturer_sprites_qa/` (edge crops,
+alpha support, `pose_sheet.png` with all poses on every board). Tests: `tests/test_synthetic_lecturer_sprites.py`.
