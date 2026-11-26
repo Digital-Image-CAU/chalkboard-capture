@@ -16,3 +16,4 @@ outputs/
 .idea/
 .DS_Store
 *.ipynb_checkpoints
+build/

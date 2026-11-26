@@ -22,10 +22,22 @@ from chalkboard_capture import io
 def cmd_slides(args: argparse.Namespace) -> None:
     from chalkboard_capture.slides.detect import extract_slides
 
-    slides = extract_slides(io.iter_frames(args.input, step=args.step))
+    fps = io.video_info(args.input).fps or 30.0
+    step = args.step or max(1, round(fps / 2))  # one sample every 0.5 s
+    slides = extract_slides(
+        io.iter_frames(args.input, step=step),
+        threshold=args.threshold,
+        min_frames=round(args.min_duration * fps),
+    )
     for k, s in enumerate(slides):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{s.end}.png", s.image)
-    print(f"{len(slides)} slides written to {args.output}")
+        print(f"slide {k:3d}: frames {s.start:6d}-{s.end:6d}  ({s.start / fps:7.1f}s - {s.end / fps:7.1f}s)")
+    if slides:
+        pdf = Path(args.output) / "slides.pdf"
+        io.write_pdf(pdf, (s.image for s in slides))
+        print(f"{len(slides)} slides written to {args.output} (PNG + {pdf.name})")
+    else:
+        print("no slide found")
 
 
 def parse_corners(text: str) -> np.ndarray:
@@ -82,7 +94,9 @@ def cmd_video(args: argparse.Namespace) -> None:
     keyframes = process_video(io.iter_frames(args.input, step=args.step), mask_fn=mask_fn)
     for k, (idx, img) in enumerate(keyframes):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{idx}.png", img)
-    print(f"{len(keyframes)} slides written to {args.output}")
+    if keyframes:
+        io.write_pdf(Path(args.output) / "slides.pdf", (img for _, img in keyframes))
+    print(f"{len(keyframes)} slides written to {args.output} (PNG + slides.pdf)")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -92,7 +106,9 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("slides", help="Stage 1: annotated slide recording -> one image per slide")
     p.add_argument("input")
     p.add_argument("-o", "--output", default="outputs/slides")
-    p.add_argument("--step", type=int, default=5, help="process one frame out of N")
+    p.add_argument("--step", type=int, default=None, help="process one frame out of N (default: 0.5 s)")
+    p.add_argument("--threshold", type=float, default=0.03, help="fraction of changed pixels for a slide change")
+    p.add_argument("--min-duration", type=float, default=2.0, help="shorter segments are dropped (seconds)")
     p.set_defaults(func=cmd_slides)
 
     p = sub.add_parser("board", help="Stage 2: board photo -> clean board image")

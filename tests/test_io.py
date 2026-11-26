@@ -45,3 +45,11 @@ def test_select_points_without_display(monkeypatch, capsys):
     monkeypatch.setattr(cv2, "namedWindow", no_display)
     assert io.select_points(np.zeros((40, 60, 3), np.float32)) is None
     assert "no display" in capsys.readouterr().out
+
+
+def test_pdf(tmp_path):
+    imgs = [np.full((30, 40, 3), 0.5, np.float32), np.zeros((20, 20), np.float32)]
+    assert io.write_pdf(tmp_path / "s.pdf", imgs) == 2
+    data = (tmp_path / "s.pdf").read_bytes()
+    assert data.startswith(b"%PDF-1.4") and data.rstrip().endswith(b"%%EOF")
+    assert data.count(b"/Type /Page ") == 2 and b"/Count 2" in data
