@@ -124,6 +124,72 @@ def write_video(path: str | Path, frames: Iterable[np.ndarray], fps: float) -> N
             writer.release()
 
 
+def display_scale(shape: tuple[int, ...], max_size: tuple[int, int] = (1280, 800)) -> float:
+    """Factor (<= 1) that fits an image of `shape` into max_size = (width, height) on screen."""
+    height, width = shape[:2]
+    return min(1.0, max_size[0] / width, max_size[1] / height)
+
+
+def select_points(img: np.ndarray, n: int = 4, title: str = "select the 4 board corners",
+                  max_size: tuple[int, int] = (1280, 800)) -> np.ndarray | None:
+    """Let the user click `n` points on the image. Returns (n, 2) (x, y) in image pixels.
+
+    Left click: add a point. Right click or Backspace: remove the last one.
+    Enter or Space: accept (once n points are set). Esc, q or closing the window: cancel (None).
+    Without a display (SSH, CI, headless OpenCV) a message is printed and None is returned.
+    Large photos are shown reduced; the clicks are mapped back to full resolution.
+    """
+    scale = display_scale(img.shape, max_size)
+    base = _to_uint8_bgr(img)
+    if scale < 1:
+        size = (round(img.shape[1] * scale), round(img.shape[0] * scale))
+        base = cv2.resize(base, size, interpolation=cv2.INTER_AREA)
+    if base.ndim == 2:
+        base = cv2.cvtColor(base, cv2.COLOR_GRAY2BGR)
+    points: list[tuple[int, int]] = []     # in display pixels
+
+    def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
+        if event == cv2.EVENT_LBUTTONDOWN and len(points) < n:
+            points.append((x, y))
+        elif event == cv2.EVENT_RBUTTONDOWN and points:
+            points.pop()
+
+    try:
+        cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    except cv2.error:
+        # No screen (SSH, CI, opencv-python-headless): nobody can click, so behave
+        # like a cancel instead of crashing; the caller keeps the photo as it is.
+        print("no display available: cannot open the window to click the corners")
+        return None
+    cv2.setMouseCallback(title, on_mouse)
+    try:
+        while True:
+            # Redraw: the points, the polygon through them, and a short help line.
+            view = base.copy()
+            if len(points) > 1:
+                closed = len(points) == n
+                cv2.polylines(view, [np.array(points, np.int32)], closed, (0, 0, 255), 2)
+            for k, p in enumerate(points):
+                cv2.circle(view, p, 6, (0, 255, 255), -1)
+                cv2.putText(view, str(k + 1), (p[0] + 8, p[1] - 8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            help_text = (f"click {n - len(points)} more corner(s)" if len(points) < n
+                         else "Enter: accept   right click: undo") + "   Esc: cancel"
+            cv2.putText(view, help_text, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
+            cv2.putText(view, help_text, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.imshow(title, view)
+            key = cv2.waitKey(30) & 0xFF
+            if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1 or key in (27, ord("q")):
+                return None                          # window closed or cancelled
+            if key == 8 and points:                  # Backspace
+                points.pop()
+            if key in (13, 32) and len(points) == n:  # Enter / Space
+                # Display pixel (x, y) shows the full-resolution area around x / scale.
+                return (np.array(points, np.float64) + 0.5) / scale - 0.5
+    finally:
+        cv2.destroyWindow(title)
+
+
 def show(img: np.ndarray, title: str = "image", wait: int = 0) -> int:
     """Display an image (debug helper). Returns the pressed key code."""
     cv2.imshow(title, _to_uint8_bgr(img))

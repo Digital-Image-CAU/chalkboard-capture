@@ -39,6 +39,13 @@ def test_is_chalkboard_bright_board():
     assert enhance.is_chalkboard(board)
 
 
+def test_is_chalkboard_accepts_rgb():
+    # RGB input gives the same answer as its gray version (only sampled pixels are converted).
+    for board in (WHITEBOARD, color.invert(WHITEBOARD)):
+        rgb = np.repeat(board[..., None], 3, axis=2)
+        assert enhance.is_chalkboard(rgb) == enhance.is_chalkboard(board)
+
+
 def test_estimate_background_removes_strokes():
     # The background follows the illumination of the bare board, strokes included.
     bg = enhance.estimate_background(WHITEBOARD)

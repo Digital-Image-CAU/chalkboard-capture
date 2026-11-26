@@ -1,14 +1,20 @@
 """Command-line interface.
 
     python -m chalkboard_capture slides lecture.mp4 -o outputs/slides
-    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize]
+    python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize] [--corners=x1,y1,...,x4,y4 | --select | --no-select]
     python -m chalkboard_capture video lecture.mp4 -o outputs/video [--baseline]
+
+Write the corners with "=" (--corners=-40,40,...): a value starting with "-" after a
+space is read by argparse as another option. Negative coordinates are needed when the
+board is cut by the photo frame, which is exactly when the automatic detection fails.
 """
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
+import numpy as np
 
 from chalkboard_capture import io
 
@@ -22,10 +28,45 @@ def cmd_slides(args: argparse.Namespace) -> None:
     print(f"{len(slides)} slides written to {args.output}")
 
 
+def parse_corners(text: str) -> np.ndarray:
+    """'x1,y1,x2,y2,x3,y3,x4,y4' (pixels, any order) -> (4, 2) array.
+
+    Corners outside the photo (negative or past the size) are allowed: on the command
+    line, pass them as --corners=-40,40,... (with '=') so argparse does not take
+    '-40,...' for an option.
+    """
+    try:
+        values = [float(v) for v in text.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError("corners must be numbers") from None
+    if len(values) != 8:
+        raise argparse.ArgumentTypeError("corners need 8 numbers: x1,y1,x2,y2,x3,y3,x4,y4")
+    return np.array(values).reshape(4, 2)
+
+
 def cmd_board(args: argparse.Namespace) -> None:
     from chalkboard_capture.board.enhance import enhance_board
+    from chalkboard_capture.board.rectify import find_corners, rectify
 
-    out = enhance_board(io.read_image(args.input), binarize=args.binarize)
+    img = io.read_image(args.input)
+    # Typed corners, else clicked ones (--select), else detected, clicked on failure.
+    if args.corners is not None:
+        corners = args.corners
+    elif args.select:
+        corners = io.select_points(img)
+    else:
+        corners = find_corners(img, ask_user=None if args.no_select else io.select_points)
+    if corners is None:
+        print("no board corners: the photo is enhanced as it is")
+    else:
+        try:
+            # Straighten the board before enhancing it.
+            img = rectify(img, corners)
+        except ValueError as error:
+            # Impossible corners (the same corner clicked twice, 3 points on a line):
+            # no homography exists. Keep the photo instead of showing a traceback.
+            print(f"cannot use these corners ({error}): the photo is enhanced as it is")
+    out = enhance_board(img, binarize=args.binarize)
     io.write_image(args.output, out)
     print(f"written {args.output}")
 
@@ -58,6 +99,17 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("input")
     p.add_argument("-o", "--output", default="outputs/board.png")
     p.add_argument("--binarize", action="store_true")
+    # Three ways to get the corners: only one may be chosen (argparse rejects the
+    # others, e.g. --select --no-select).
+    corners = p.add_mutually_exclusive_group()
+    corners.add_argument("--corners", type=parse_corners, metavar="X1,Y1,...,X4,Y4",
+                         help="board corners in the photo (pixels, any order); "
+                              "use --corners=X1,... (with '=') when a value is negative")
+    corners.add_argument("--select", action="store_true",
+                         help="click the 4 board corners instead of detecting them")
+    corners.add_argument("--no-select", action="store_true",
+                         help="never open the click window (batch runs): when detection "
+                              "fails, the photo is enhanced as it is")
     p.set_defaults(func=cmd_board)
 
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")

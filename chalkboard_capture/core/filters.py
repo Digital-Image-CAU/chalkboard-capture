@@ -54,6 +54,23 @@ def box_mean(img: np.ndarray, radius: int) -> np.ndarray:
     return (window_sum / (size * size)).astype(np.float32)
 
 
+def downsample_mean(img: np.ndarray, factor: int) -> np.ndarray:
+    """Mean over factor x factor blocks: shape (ceil(H / f), ceil(W / f)[, C]).
+
+    The edges are replicated up to a multiple of `factor`, so the last partial blocks
+    are kept. Pixel (i, j) of the result covers the full-size block centered at
+    ((j + 0.5) * f - 0.5, (i + 0.5) * f - 0.5).
+    """
+    if isinstance(factor, (bool, np.bool_)) or not isinstance(factor, (int, np.integer)) or factor < 1:
+        raise ValueError("factor must be a positive integer")
+    height, width = img.shape[:2]
+    pad_y, pad_x = -height % factor, -width % factor
+    padded = np.pad(img, [(0, pad_y), (0, pad_x)] + [(0, 0)] * (img.ndim - 2), mode="edge")
+    rows, cols = padded.shape[0] // factor, padded.shape[1] // factor
+    blocks = padded.reshape((rows, factor, cols, factor) + img.shape[2:])
+    return blocks.mean(axis=(1, 3), dtype=np.float32)
+
+
 def gaussian_kernel1d(sigma: float, radius: int | None = None) -> np.ndarray:
     """Normalized 1D Gaussian kernel of length 2r+1. Default radius: int(4 * sigma + 0.5)."""
     if not np.isfinite(sigma) or sigma <= 0:
