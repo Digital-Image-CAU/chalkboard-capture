@@ -15,11 +15,12 @@ def psnr(img: np.ndarray, ref: np.ndarray, region: np.ndarray | None = None) -> 
     """Peak signal-to-noise ratio in dB, images in [0, 1].
 
     `region` is an optional bool (H, W) mask: only its pixels are compared.
+    An empty region has no score: the result is NaN, never a number that looks real.
     """
     diff = img.astype(np.float64) - ref.astype(np.float64)
     if region is not None:
         if not region.any():
-            return 0.0
+            return float("nan")
         diff = diff[region]
     mse = float(np.mean(diff**2))
     return float("inf") if mse == 0 else 10.0 * np.log10(1.0 / mse)
@@ -63,13 +64,17 @@ def ssim(img: np.ndarray, ref: np.ndarray, region: np.ndarray | None = None) -> 
 
     `region` is an optional bool (H, W) mask: only its pixels are averaged
     (e.g. the board area, or the pixels the accumulator has recovered).
+    The 5-pixel border has no SSIM value, so region pixels there are not counted.
+    When no region pixel is left the result is NaN, never a number that looks real.
     """
     values = ssim_map(img, ref)
     if region is None:
         return float(values.mean())
+    if region.shape != img.shape[:2]:
+        raise ValueError(f"region {region.shape} does not match the image {img.shape[:2]}")
     r = SSIM_RADIUS
     inner = region[r:-r, r:-r]
-    return float(values[inner].mean()) if inner.any() else 0.0
+    return float(values[inner].mean()) if inner.any() else float("nan")
 
 
 def mask_scores(pred: np.ndarray, truth: np.ndarray) -> dict[str, float]:

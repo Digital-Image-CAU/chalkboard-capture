@@ -92,6 +92,8 @@ def evaluate_masks(
     Per method: mean IoU / precision / recall / F1 over the scored frames, mean mask
     area, mean time per frame. A mask that is True everywhere is the "I do not know
     yet" answer of our maskers (warm-up): it is counted in `warmup` and not scored.
+    The same holds for the reference method: while it warms up it is not a truth,
+    and no method is scored on that frame.
     A method that is not written yet gets {"error": "not implemented yet"}.
     """
     by_name = isinstance(reference, str)
@@ -117,6 +119,8 @@ def evaluate_masks(
             stats[name]["seconds"].append(time.perf_counter() - start)
             stats[name]["frames"] += 1
         truth = masks.get(reference) if by_name else reference(index)
+        if by_name and truth is not None and truth.all():
+            truth = None  # the reference is still warming up: nothing to compare with
         for name, mask in masks.items():
             if mask.all():
                 stats[name]["warmup"] += 1
@@ -270,6 +274,10 @@ def _mask_fns(args: argparse.Namespace) -> tuple[dict[str, MaskFn], dict[str, di
             unavailable[method] = {"error": NOT_IMPLEMENTED}
         except ImportError as error:
             unavailable[method] = {"error": f"missing dependency ({error.name})"}
+        except (OSError, RuntimeError, ValueError) as error:
+            # e.g. the baseline weights cannot be downloaded, or --stop is past the end of
+            # the video: this method is reported as unavailable, the others still run.
+            unavailable[method] = {"error": f"unavailable ({type(error).__name__}: {error})"}
     return fns, unavailable
 
 
@@ -297,8 +305,23 @@ def _fmt(value) -> str:
     if value is None:
         return "-"
     if isinstance(value, float):
-        return f"{value:.3f}"
+        return "-" if np.isnan(value) else f"{value:.3f}"
     return str(value)
+
+
+def json_safe(value):
+    """Copy of `value` that is valid JSON: NaN -> null, +/-inf -> "inf" / "-inf" (strings)."""
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if isinstance(value, (float, np.floating)):
+        if np.isnan(value):
+            return None
+        if np.isinf(value):
+            return "inf" if value > 0 else "-inf"
+        return float(value)
+    return value
 
 
 def print_table(results: dict[str, dict], columns: list[str]) -> None:
@@ -314,7 +337,16 @@ def print_table(results: dict[str, dict], columns: list[str]) -> None:
 def _region(text: str | None, shape: tuple[int, int]) -> np.ndarray | None:
     if text is None:
         return None
-    x0, y0, x1, y1 = (int(v) for v in text.split(","))
+    height, width = shape
+    try:
+        x0, y0, x1, y1 = (int(v) for v in text.split(","))
+    except ValueError:
+        raise ValueError(f"--region must be four integers x0,y0,x1,y1, got {text!r}") from None
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+        raise ValueError(
+            f"--region {text} is empty or outside the {width} x {height} image "
+            "(need 0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height)"
+        )
     region = np.zeros(shape, bool)
     region[y0:y1, x0:x1] = True
     return region
@@ -362,7 +394,10 @@ def cmd_masks(args: argparse.Namespace) -> dict:
 
 def cmd_video(args: argparse.Namespace) -> dict:
     reference = io.read_image(args.reference)
-    region = _region(args.region, reference.shape[:2])
+    try:
+        region = _region(args.region, reference.shape[:2])
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from None
     fns, results = _mask_fns(args)
     fns["no mask"] = lambda frame: np.zeros(frame.shape[:2], bool)
     frames = io.iter_frames(args.video, step=args.step, start=args.start, stop=args.stop)
@@ -408,7 +443,7 @@ def main(argv: list[str] | None = None) -> None:
     result = args.func(args)
     if args.json:
         Path(args.json).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.json).write_text(json.dumps(result, indent=2))
+        Path(args.json).write_text(json.dumps(json_safe(result), indent=2, allow_nan=False))
         print(f"written {args.json}")
 
 

@@ -87,7 +87,12 @@ def test_ssim_region_only_counts_masked_pixels():
     left[:, :25] = True  # far enough from the damaged half for an 11 x 11 window
     assert metrics.ssim(damaged, img, region=left) == pytest.approx(1.0)
     assert metrics.ssim(damaged, img, region=~left) < metrics.ssim(damaged, img) < 1.0
-    assert metrics.ssim(damaged, img, region=np.zeros(img.shape, bool)) == 0.0
+    assert np.isnan(metrics.ssim(damaged, img, region=np.zeros(img.shape, bool)))  # no pixel: no score
+    border = np.zeros(img.shape, bool)
+    border[:3, :] = True  # not empty, but entirely inside the cropped 5-pixel border
+    assert np.isnan(metrics.ssim(damaged, img, region=border))
+    with pytest.raises(ValueError):
+        metrics.ssim(damaged, img, region=np.zeros((5, 5), bool))
 
 
 def test_ssim_rejects_bad_inputs():

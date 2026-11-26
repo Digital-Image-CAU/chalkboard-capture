@@ -59,7 +59,8 @@ def run(seq, name: str, fn, step: int) -> tuple[dict, dict[int, np.ndarray]]:
         masks[index] = mask
     row = {
         "frames": len(seconds), "warmup": warmup, "scored": len(ious),
-        "iou": tp / (tp + fp + fn_) if tp + fp + fn_ else 1.0,
+        # No scored frame (all warm-up): there is no score, not a perfect one.
+        "iou": (tp / (tp + fp + fn_) if tp + fp + fn_ else 1.0) if ious else None,
         "precision": tp / (tp + fp) if tp + fp else None,
         "recall": tp / (tp + fn_) if tp + fn_ else None,
         "frame_iou": float(np.mean(ious)) if ious else None,
@@ -90,7 +91,8 @@ def main(argv=None) -> None:
         fps = float(getattr(seq, "fps", 0) or seq.metadata.get("config", {}).get("fps", 30))
         methods = {
             preset: OfflineInstructorMasker(seq.frame_reader, fps=fps, frame_count=seq.frame_count,
-                                            step=args.step, preset=preset)
+                                            step=args.step, preset=preset,
+                                            processing_size=(seq.width, seq.height))
             for preset in CLASSICAL
         }
         methods["baseline"] = baseline
@@ -99,8 +101,9 @@ def main(argv=None) -> None:
         for name, fn in methods.items():
             results[scenario][name], all_masks[name] = run(seq, name, fn, args.step)
             r = results[scenario][name]
-            print(f"{scenario:13s} {name:9s} IoU {r['iou']:.3f}  P {r['precision'] or 0:.3f}  "
-                  f"R {r['recall'] or 0:.3f}  {r['ms_per_frame']:.0f} ms", flush=True)
+            shown = "  ".join(f"{label} {'-' if r[key] is None else format(r[key], '.3f')}"
+                              for label, key in (("IoU", "iou"), ("P", "precision"), ("R", "recall")))
+            print(f"{scenario:13s} {name:9s} {shown}  {r['scored']} scored  {r['ms_per_frame']:.0f} ms", flush=True)
         # Comparison image at the scored frame where the instructor is largest.
         common = set.intersection(*(set(m) for m in all_masks.values()))
         if common:

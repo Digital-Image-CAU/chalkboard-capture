@@ -78,7 +78,7 @@ def test_psnr_region():
     left[:, :5] = True
     assert metrics.psnr(img, ref, left) == float("inf")
     assert metrics.psnr(img, ref, ~left) == pytest.approx(20.0, abs=1e-4)
-    assert metrics.psnr(img, ref, np.zeros((10, 10), bool)) == 0.0
+    assert np.isnan(metrics.psnr(img, ref, np.zeros((10, 10), bool)))  # no pixel: no score
 
 
 def test_read_changes(tmp_path):
@@ -131,6 +131,32 @@ def test_evaluate_masks_against_another_method_and_warmup():
     assert results["baseline"]["scored"] == 0 and results["baseline"]["iou"] is None
     with pytest.raises(ValueError):
         evaluate.evaluate_masks(frames, {"ours": warming_up}, "baseline")
+
+
+def test_reference_warmup_is_not_used_as_truth():
+    frames, truth = _video()
+    calls = {"n": 0}
+
+    def warming_up(frame):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            return np.ones(frame.shape[:2], bool)
+        return _is_person(frame)
+
+    results = evaluate.evaluate_masks(frames, {"other": _is_person, "rolling": warming_up}, "rolling")
+    # The three all-True reference masks are not a truth: without the fix `other` would be
+    # scored on 10 frames, three of them against a mask that is True everywhere.
+    assert results["other"]["scored"] == 7
+    assert results["other"]["iou"] == pytest.approx(1.0)
+    assert results["rolling"]["warmup"] == 3
+
+
+def test_reference_always_warming_up_gives_no_score():
+    frames, _ = _video(4)
+    results = evaluate.evaluate_masks(
+        frames, {"other": _is_person, "ref": lambda f: np.ones(f.shape[:2], bool)}, "ref"
+    )
+    assert results["other"]["scored"] == 0 and results["other"]["iou"] is None
 
 
 def test_evaluate_reconstruction():
@@ -198,3 +224,54 @@ def test_truth_masks_and_cli(tmp_path, capsys):
     evaluate.main(["--json", str(out), "masks", str(video), "--truth", str(tmp_path / "gt"), "--step", "1", "--methods", "rolling"])
     printed = capsys.readouterr().out
     assert "rolling" in printed and out.exists()
+
+
+def test_region_is_checked():
+    assert evaluate._region(None, (H, W)) is None
+    assert evaluate._region("4,2,10,8", (H, W)).sum() == 6 * 6
+    for bad in ("10,2,4,8", "4,8,10,2", "4,2,4,8", "0,0,999,8", "-1,0,5,5", "1,2,3", "a,b,c,d"):
+        with pytest.raises(ValueError):
+            evaluate._region(bad, (H, W))
+
+
+def test_json_safe():
+    import json
+
+    row = {"psnr": float("inf"), "ssim": float("nan"), "n": 3, "rows": [np.float32(0.5), -float("inf")]}
+    safe = evaluate.json_safe(row)
+    assert safe == {"psnr": "inf", "ssim": None, "n": 3, "rows": [0.5, "-inf"]}
+    json.dumps(safe, allow_nan=False)  # valid JSON
+
+
+def test_one_failing_method_does_not_stop_the_others(monkeypatch):
+    import argparse
+
+    def make(method, *args):
+        if method == "baseline":
+            raise OSError("cannot download the weights")
+        if method == "offline":
+            raise ValueError("require 0 <= start < stop <= frame_count")
+        return _is_person
+
+    monkeypatch.setattr(evaluate, "make_mask_fn", make)
+    args = argparse.Namespace(methods=["rolling", "offline", "baseline"], video="x.mp4", step=5, start=0, stop=None)
+    fns, unavailable = evaluate._mask_fns(args)
+    assert list(fns) == ["rolling"]
+    assert "cannot download" in unavailable["baseline"]["error"]
+    assert "frame_count" in unavailable["offline"]["error"]
+
+
+def test_cli_writes_valid_json_and_rejects_a_bad_region(tmp_path):
+    import json
+
+    from chalkboard_capture import io
+
+    frames, _ = _video(4)
+    video = tmp_path / "walk.mp4"
+    io.write_video(video, [f for _, f in frames], fps=10)
+    io.write_image(tmp_path / "ref.png", _board())
+    out = tmp_path / "result.json"
+    evaluate.main(["--json", str(out), "video", str(video), str(tmp_path / "ref.png"), "--step", "1", "--methods", "rolling"])
+    json.loads(out.read_text(), parse_constant=lambda name: pytest.fail(f"{name} in the JSON file"))
+    with pytest.raises(SystemExit):
+        evaluate.main(["video", str(video), str(tmp_path / "ref.png"), "--region", "30,0,10,20"])
