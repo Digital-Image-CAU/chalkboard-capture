@@ -4,9 +4,10 @@
 
 Remove the instructor from lecture recordings and turn board content into clean, readable slides.
 
-> **Status (Nov 10, 2026): architecture in place, algorithms not implemented yet.**
-> The package structure, I/O, CLI, Stage 3 pipeline glue and the function signatures are done.
-> Every algorithm is a documented stub (`raise NotImplementedError`) waiting for its owner.
+> **Status (Nov 10, 2026): architecture in place, Stage 1 working.**
+> Stage 1 extracts the 13 slides of a 16-minute real recording (PNG + one PDF) in about 20 s.
+> Stages 2 and 3: the structure, I/O, CLI, pipeline glue and function signatures are done;
+> their algorithms are documented stubs (`raise NotImplementedError`) waiting for their owners.
 > See [Progress](#progress) for the exact list.
 
 ---
@@ -69,18 +70,48 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 3 passed, 6 skipped (not implemented yet)
+pytest                             # 655 passed, 39 skipped (missing local data), 1 xfailed
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
 
 ```bash
-python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step 5]
+python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step N] [--threshold 0.03] [--min-duration 2]
 python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize]
 python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--baseline]
 ```
 
 `-e` installs the package in *editable* mode: your changes are picked up without reinstalling.
+
+### Web app
+
+A small website wraps Stage 1: upload a video, follow the progress, get the slides and one PDF.
+
+```bash
+pip install -e ".[dev,web]"
+uvicorn web.app:app --reload          # http://127.0.0.1:8000, no password locally
+```
+
+```
+browser ──upload──► FastAPI (web/app.py) ──► background job: extract_slides
+   ▲                    │                       (one job at a time)
+   ├── progress ◄───────┤  GET /api/jobs/{id}
+   └── PNG / PDF ◄──────┘  GET /api/jobs/{id}/slides.pdf, /slides/{k}.png
+```
+
+- `web/app.py`: upload (streamed to disk, size limit), job queue in a single worker thread, progress from the frame index, results, HTTP Basic password, automatic clean-up.
+- `web/static/index.html`: one page, no framework (drag & drop, upload and processing progress, slide grid, PDF download, light/dark). A job survives a page refresh (`#job=<id>` in the URL).
+- **Privacy:** the uploaded video is deleted as soon as it is processed; results are deleted after `RETENTION_HOURS`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_PASSWORD` | empty (no password) | if set, the whole site asks for it (any user name) |
+| `DATA_DIR` | `outputs/web` (`/data` in Docker) | where jobs are stored |
+| `RETENTION_HOURS` | `6` | results older than this are deleted |
+| `MAX_UPLOAD_MB` | `2000` | maximum video size |
+
+**Deployment (Coolify).** The root `Dockerfile` builds the image (Python 3.12, `opencv-python-headless`, non-root user, port 8000).
+In Coolify: Private Repository (GitHub App) → this repo → build pack *Dockerfile* → port `8000` → domain → persistent storage mounted on `/data` → `APP_PASSWORD` → Deploy. `GET /health` answers without password for health checks.
 
 ---
 
@@ -116,6 +147,8 @@ chalkboard-capture/
 │   └── baseline/segment.py  PyTorch person segmentation (same interface as the classical mask)
 ├── tests/                   pytest; OpenCV allowed here as a reference implementation
 ├── experiments/             free zone for personal prototypes (never imported by the package)
+├── web/                     website: FastAPI app (app.py) + one HTML page (static/index.html)
+├── Dockerfile               image of the website, deployed with Coolify
 └── data/                    NOT in git — videos and photos live on the shared Drive
 ```
 
@@ -164,16 +197,41 @@ Reading and writing files happens only at the two ends (`io.py` and `__main__.py
 
 ```mermaid
 flowchart LR
-    V["video"] --> F["io.iter_frames<br/>(index, frame)"]
-    F --> D["frame_difference<br/>between consecutive frames"]
-    D --> C{"large change?"}
-    C -- "no: annotation,<br/>small area" --> F
-    C -- "yes: new slide" --> K["keep last frame<br/>of previous slide"]
-    K --> O["Slide(start, end, image)<br/>→ slide_000_f123.png"]
+    V["video"] --> F["io.iter_frames<br/>one frame every 0.5 s"]
+    F --> G["downscale x4 + gray"]
+    G --> D["changed_ratio<br/>vs previous sample"]
+    D --> C{"> 3 %?"}
+    C -- "no: annotation<br/>or cursor" --> E["extend current segment"]
+    C -- "yes" --> N["start new segment"]
+    E --> CL["clean-up"]
+    N --> CL
+    CL --> O["one Slide per segment<br/>(its last frame)<br/>→ PNG + slides.pdf"]
 ```
 
-- A slide change modifies most of the image; an annotation modifies only a small area, so a single threshold on the frame difference separates them.
-- `annotation_mask` compares a frame with the first, clean frame of the slide to isolate the annotations.
+**Change score.** `changed_ratio` = fraction of pixels whose gray level changed by more than 0.1 since the previous sample. It is more robust than the mean difference: a few dark pen strokes barely move it, a new slide moves it a lot. Comparing with the *previous sample* (not with the start of the slide) means annotations that accumulate over minutes never add up to a false change.
+
+**Measured on the first real recording** (16 min of annotated slides, `experiments/stage1/diff_signal.py`):
+
+| Event | Changed pixels between two samples 0.5 s apart |
+| --- | --- |
+| Pen strokes, cursor, compression noise | ≤ 0.2 % |
+| Slide change (even between two slides with the same header) | 11 % – 100 % |
+
+The 3 % threshold sits in a very wide gap, so the result is not sensitive to its exact value.
+
+**Clean-up.** Real recordings contain traps that a threshold alone turns into fake slides. The segments are cleaned in order:
+
+| Trap (seen in the recording) | Handling |
+| --- | --- |
+| Black transition frames before the last slide | Blank segments (very low standard deviation) are dropped. |
+| A single corrupted frame (codec glitch) in the middle of a slide | The segment after it shows the same slide as before: it is merged back into that slide, even if short, so the last annotations are kept. |
+| Short segments showing something new (glitch, slides skipped quickly) | Dropped if shorter than `--min-duration` (2 s). |
+
+**Output.** For each slide, its last sampled frame (all annotations done), written as `slide_<k>_f<frame>.png` and gathered in `slides.pdf` (`io.write_pdf`: JPEG pages in a minimal hand-written PDF, no extra dependency). The CLI derives the sampling step (0.5 s) and the minimum duration from the video fps.
+
+**Result:** 13/13 slides, the glitch and the black frames removed, ~20 s of processing for 16 min of video. The ground truth (`data/slides/test_image_processing.txt`, 12 slide changes) still has to be checked by hand: it was drafted from the same signal, so the current precision/recall of 1.0 against it proves nothing yet.
+
+`annotation_mask` (difference with the first, clean frame of a slide) is available but not used yet.
 
 ### Stage 2 — Single board image
 
@@ -291,22 +349,22 @@ Each stage is demonstrable alone, as in the incremental plan. Imports happen ins
 
 | Module | To implement | Already implemented | Owner |
 | --- | --- | --- | --- |
-| `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `show` | Architecture |
+| `io.py` | — | `read_image`, `write_image`, `video_info`, `iter_frames`, `write_video`, `write_pdf`, `show` | Architecture |
 | `__main__.py` | — | `slides`, `board`, `video` sub-commands | Architecture |
-| `core/color.py` | `rgb_to_gray`, `invert` | — | Board / illumination |
+| `core/color.py` | — | `rgb_to_gray`, `invert` | Board / illumination |
 | `core/filters.py` | `integral_image`, `box_mean`, `gaussian_kernel1d`, `convolve2d`, `separable_filter`, `gaussian_blur` | `pad` | Board / illumination |
 | `core/histogram.py` | `histogram`, `otsu_threshold`, `stretch` | — | Board / illumination |
 | `core/geometry.py` | `order_corners`, `find_homography`, `warp_perspective` | — | Board / illumination |
 | `core/morphology.py` | `erode`, `dilate` | `opening`, `closing` | Instructor mask |
 | `core/components.py` | `label` | `areas`, `remove_small`, `keep_largest`, `fill_holes` | Instructor mask |
-| `slides/detect.py` | `frame_difference`, `annotation_mask`, `extract_slides` | `Slide` | Architecture / Stage 1 |
+| `slides/detect.py` | — | `extract_slides`, `changed_ratio`, `frame_difference`, `annotation_mask`, `slide_changes` | Architecture / Stage 1 |
 | `board/enhance.py` | `is_chalkboard`, `estimate_background`, `normalize_illumination`, `adaptive_threshold`, `enhance_board` | — | Board / illumination |
 | `board/rectify.py` | `detect_board`, `rectify` | — | Board / illumination |
 | `video/mask.py` | `median_background`, `difference_mask`, `clean_mask`, `InstructorMasker.__call__` | `InstructorMasker.__init__` | Instructor mask |
 | `video/accumulate.py` | `BoardAccumulator.update` | `recovered_ratio` | Architecture / Stage 1 |
 | `video/keyframes.py` | `content_change`, `select_keyframes` | — | Architecture / Stage 1 |
 | `video/pipeline.py` | — | `board_states`, `process_video` | Architecture |
-| `eval/metrics.py` | `ssim`, `slide_change_pr` | `psnr`, `recovered_area` | Data / evaluation |
+| `eval/metrics.py` | `ssim` | `psnr`, `recovered_area`, `slide_change_pr` | Data / evaluation |
 | `baseline/segment.py` | `PersonSegmenter.__call__` | `PersonSegmenter.__init__` | Data / evaluation |
 
 ---
@@ -332,7 +390,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **3 passed, 6 skipped.** Add a test for every primitive you write.
+Current result: **655 passed, 39 skipped, 1 xfailed.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
@@ -362,7 +420,7 @@ Recording rules:
 
 | Role | Now | Files |
 | --- | --- | --- |
-| **Architecture → Stage 1 → accumulation & keyframes** | Repository structure (done), then Stage 1 MVP | `io.py`, `__main__.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` |
+| **Architecture → Stage 1 → accumulation & keyframes** | Repository structure (done), Stage 1 (done), next: accumulation and keyframes | `io.py`, `__main__.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` |
 | **Data → evaluation & baseline** | Collect slide recordings, board photos, lecture videos + references | `data/`, `eval/`, `baseline/` |
 | **Board / illumination (Stage 2)** | Illumination normalization + adaptive threshold | `core/color.py`, `core/filters.py`, `core/histogram.py`, `core/geometry.py`, `board/` |
 | **Instructor mask** | Background model, frame difference, mask cleaning | `core/morphology.py`, `core/components.py`, `video/mask.py` |
@@ -396,7 +454,10 @@ Git workflow:
 
 - [ ] Data collection for the three stages
 - [ ] `core/` primitives: filters, color, histogram (board) · morphology, components (mask)
-- [ ] Stage 1: `extract_slides` (MVP, this week)
+- [x] Stage 1: `extract_slides` — 13/13 slides on the first real recording (16 min), ~20 s of processing
+- [ ] Stage 1: verify the ground truth by hand, record more test videos
+- [x] Website for Stage 1 (upload → slides + PDF), Dockerfile for Coolify
+- [ ] Deploy the website on Coolify
 - [ ] Stage 2: illumination normalization and adaptive threshold, then board detection and rectification
 - [ ] Stage 3: instructor mask, accumulation, keyframes
 - [ ] Synthetic test video with ground-truth masks

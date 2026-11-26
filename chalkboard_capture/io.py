@@ -124,6 +124,125 @@ def write_video(path: str | Path, frames: Iterable[np.ndarray], fps: float) -> N
             writer.release()
 
 
+def display_scale(shape: tuple[int, ...], max_size: tuple[int, int] = (1280, 800)) -> float:
+    """Factor (<= 1) that fits an image of `shape` into max_size = (width, height) on screen."""
+    height, width = shape[:2]
+    return min(1.0, max_size[0] / width, max_size[1] / height)
+
+
+def select_points(img: np.ndarray, n: int = 4, title: str = "select the 4 board corners",
+                  max_size: tuple[int, int] = (1280, 800)) -> np.ndarray | None:
+    """Let the user click `n` points on the image. Returns (n, 2) (x, y) in image pixels.
+
+    Left click: add a point. Right click or Backspace: remove the last one.
+    Enter or Space: accept (once n points are set). Esc, q or closing the window: cancel (None).
+    Without a display (SSH, CI, headless OpenCV) a message is printed and None is returned.
+    Large photos are shown reduced; the clicks are mapped back to full resolution.
+    """
+    scale = display_scale(img.shape, max_size)
+    base = _to_uint8_bgr(img)
+    if scale < 1:
+        size = (round(img.shape[1] * scale), round(img.shape[0] * scale))
+        base = cv2.resize(base, size, interpolation=cv2.INTER_AREA)
+    if base.ndim == 2:
+        base = cv2.cvtColor(base, cv2.COLOR_GRAY2BGR)
+    points: list[tuple[int, int]] = []     # in display pixels
+
+    def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
+        if event == cv2.EVENT_LBUTTONDOWN and len(points) < n:
+            points.append((x, y))
+        elif event == cv2.EVENT_RBUTTONDOWN and points:
+            points.pop()
+
+    try:
+        cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    except cv2.error:
+        # No screen (SSH, CI, opencv-python-headless): nobody can click, so behave
+        # like a cancel instead of crashing; the caller keeps the photo as it is.
+        print("no display available: cannot open the window to click the corners")
+        return None
+    cv2.setMouseCallback(title, on_mouse)
+    try:
+        while True:
+            # Redraw: the points, the polygon through them, and a short help line.
+            view = base.copy()
+            if len(points) > 1:
+                closed = len(points) == n
+                cv2.polylines(view, [np.array(points, np.int32)], closed, (0, 0, 255), 2)
+            for k, p in enumerate(points):
+                cv2.circle(view, p, 6, (0, 255, 255), -1)
+                cv2.putText(view, str(k + 1), (p[0] + 8, p[1] - 8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            help_text = (f"click {n - len(points)} more corner(s)" if len(points) < n
+                         else "Enter: accept   right click: undo") + "   Esc: cancel"
+            cv2.putText(view, help_text, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
+            cv2.putText(view, help_text, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            cv2.imshow(title, view)
+            key = cv2.waitKey(30) & 0xFF
+            if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1 or key in (27, ord("q")):
+                return None                          # window closed or cancelled
+            if key == 8 and points:                  # Backspace
+                points.pop()
+            if key in (13, 32) and len(points) == n:  # Enter / Space
+                # Display pixel (x, y) shows the full-resolution area around x / scale.
+                return (np.array(points, np.float64) + 0.5) / scale - 0.5
+    finally:
+        cv2.destroyWindow(title)
+
+
+def write_pdf(path: str | Path, images: Iterable[np.ndarray], quality: int = 92, dpi: float = 96.0) -> int:
+    """Write images to a PDF, one image per page (page size = image size at `dpi`).
+
+    Each image is JPEG-encoded and embedded as-is (DCTDecode): no extra dependency.
+    Returns the number of pages.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pages = []
+    for img in images:
+        ok, jpg = cv2.imencode(".jpg", _to_uint8_bgr(img), [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise OSError("JPEG encoding failed")
+        h, w = img.shape[:2]
+        pages.append((jpg.tobytes(), w, h, img.ndim == 3))
+    if not pages:
+        raise ValueError("no image to write")
+
+    # Object numbers: 1 catalog, 2 page tree, then 3 objects per page (page, image, content).
+    objects: list[bytes] = []
+    kids = " ".join(f"{3 + 3 * k} 0 R" for k in range(len(pages)))
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode())
+    scale = 72.0 / dpi
+    for k, (jpg, w, h, color) in enumerate(pages):
+        page_id, img_id, content_id = 3 + 3 * k, 4 + 3 * k, 5 + 3 * k
+        pw, ph = w * scale, h * scale
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] "
+            f"/Resources << /XObject << /Im0 {img_id} 0 R >> >> /Contents {content_id} 0 R >>".encode()
+        )
+        colorspace = "/DeviceRGB" if color else "/DeviceGray"
+        objects.append(
+            f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {colorspace} "
+            f"/BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpg)} >>\nstream\n".encode()
+            + jpg + b"\nendstream"
+        )
+        draw = f"q {pw:.2f} 0 0 {ph:.2f} 0 0 cm /Im0 Do Q".encode()
+        objects.append(b"<< /Length %d >>\nstream\n" % len(draw) + draw + b"\nendstream")
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for num, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % num + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % off for off in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.write_bytes(bytes(out))
+    return len(pages)
+
+
 def show(img: np.ndarray, title: str = "image", wait: int = 0) -> int:
     """Display an image (debug helper). Returns the pressed key code."""
     cv2.imshow(title, _to_uint8_bgr(img))

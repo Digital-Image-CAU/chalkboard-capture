@@ -27,36 +27,42 @@ _PIXELS_PER_RADIUS = 200
 # radius=15, c=0.03, no margin.
 
 
-def is_chalkboard(gray: np.ndarray) -> bool:
-    """True if the board is dark (chalkboard), False if bright (whiteboard)."""
+def strokes_are_bright(gray: np.ndarray, radius: int = 7, mask: np.ndarray | None = None) -> bool:
+    """True if the thin strokes are brighter than their surroundings (chalk), False if darker.
+
+    High-pass: subtracting the local mean (window 2 radius + 1) removes the board color
+    and the lighting, and leaves the strokes as strong positive or negative peaks; the
+    two extreme tails (0.5 % each) are compared. `mask` limits the test to a region.
+    Shared by is_chalkboard and the board detection (rectify._is_board).
+    """
+    detail = gray - filters.box_mean(gray, radius)
+    if mask is not None:
+        detail = detail[mask]
+    dark_tail, bright_tail = np.percentile(detail, [0.5, 99.5])
+    return bool(bright_tail > -dark_tail)
+
+
+def is_chalkboard(img: np.ndarray) -> bool:
+    """True if the board is dark (chalkboard), False if bright (whiteboard). Gray or RGB.
+
+    Only the sampled pixels are converted to gray, so a full-size RGB photo costs
+    about as much as a 1000-pixel one.
+    """
     # Decide from the stroke polarity rather than the board brightness: a green or
     # gray chalkboard can be as bright as a whiteboard, but chalk is always
     # brighter than its board and marker always darker.
     # Use the central half of the image, where the board usually is, subsampled
     # to about 1000 pixels on the long side for speed.
-    height, width = gray.shape
-    center = gray[height // 4: height - height // 4, width // 4: width - width // 4]
-    step = max(1, max(center.shape) // 1000)
-    center = center[::step, ::step].astype(np.float32, copy=False)
-    # High-pass: subtracting the local mean removes the board color and the
-    # lighting, and leaves the thin strokes as strong positive or negative peaks.
-    detail = center - filters.box_mean(center, 7)
-    dark_tail, bright_tail = np.percentile(detail, [0.5, 99.5])
-    return bool(bright_tail > -dark_tail)
+    height, width = img.shape[:2]
+    center = img[height // 4: height - height // 4, width // 4: width - width // 4]
+    step = max(1, max(center.shape[:2]) // 1000)
+    center = color.rgb_to_gray(center[::step, ::step]).astype(np.float32, copy=False)
+    return strokes_are_bright(center, 7)
 
 
 def _odd(value: float) -> int:
     """Nearest odd integer >= 1."""
     return max(1, 2 * int(round((value - 1) / 2)) + 1)
-
-
-def _downsample_mean(img: np.ndarray, factor: int) -> np.ndarray:
-    """Average over factor x factor blocks (edges are replicated to a multiple of factor)."""
-    height, width = img.shape
-    pad_y, pad_x = -height % factor, -width % factor
-    padded = np.pad(img, ((0, pad_y), (0, pad_x)), mode="edge")
-    blocks = padded.reshape(padded.shape[0] // factor, factor, padded.shape[1] // factor, factor)
-    return blocks.mean(axis=(1, 3), dtype=np.float32)
 
 
 def _upsample_bilinear(small: np.ndarray, factor: int, shape: tuple[int, int]) -> np.ndarray:
@@ -94,7 +100,7 @@ def estimate_background(gray: np.ndarray, size: int = 21, sigma: float = 25.0) -
     # `size` and `sigma` stay in full-resolution pixels; the factor keeps the
     # closing at least 3 pixels wide on the small image.
     factor = max(1, min(int(sigma // 4), size // 3))
-    small = _downsample_mean(gray.astype(np.float32, copy=False), factor)
+    small = filters.downsample_mean(gray.astype(np.float32, copy=False), factor)
     # Closing = dilate then erode: the max filter erases dark strokes thinner than
     # the element, the min filter restores the size of the bright regions.
     small = morphology.closing(small, _odd(size / factor))

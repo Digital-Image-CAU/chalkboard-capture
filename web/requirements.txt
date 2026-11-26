@@ -1,0 +1,7 @@
+# Runtime dependencies of the web image. opencv-python-headless instead of opencv-python:
+# the normal build needs GUI libraries (libGL) that a server image does not have.
+numpy>=1.26
+opencv-python-headless>=4.9
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
