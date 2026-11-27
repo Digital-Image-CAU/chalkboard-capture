@@ -1,0 +1,61 @@
+{
+  "updated": "2026-11-27",
+  "sections": [
+    {
+      "stage": "Stage 1",
+      "title": "Slide-change detection",
+      "metrics": [
+        {"name": "Slide changes found", "value": "12 / 12", "note": "hand-checked recording slides_pen_android_components.mp4"},
+        {"name": "Precision", "value": "1.000", "note": "tolerance 1 s"},
+        {"name": "Recall", "value": "1.000"},
+        {"name": "First real recording (16 min)", "value": "13 / 13 slides", "note": "about 20 s of processing"}
+      ],
+      "source": "python -m chalkboard_capture.eval.evaluate slides (Jeong-won)"
+    },
+    {
+      "stage": "Stage 2",
+      "title": "Board detection and rectification",
+      "metrics": [
+        {"name": "Boards detected correctly", "value": "2 / 29", "note": "all 4 corners visible; the others are cut by the frame, fill the photo or have several panels"},
+        {"name": "Wrong detections", "value": "0", "note": "when unsure, the user places the corners"},
+        {"name": "Detection time", "value": "0.3 – 1.3 s", "note": "per photo"},
+        {"name": "Homography vs OpenCV", "value": "max error ~4e-6"},
+        {"name": "LectureMath video frames", "value": "6 / 8 boards found"}
+      ],
+      "source": "PR #5 (Jinyoung)"
+    },
+    {
+      "stage": "Stage 3",
+      "title": "Instructor mask",
+      "metrics": [
+        {"name": "Synthetic IoU, P1 (default)", "value": "0.46 – 0.63", "note": "ordinary scenes, true masks"},
+        {"name": "Synthetic IoU, P3 (experimental)", "value": "0.68 – 0.80", "note": "0.371 → 0.683 on the stationary-instructor case"},
+        {"name": "Recall", "value": "≈ 1", "note": "the mask rather covers too much than too little"},
+        {"name": "Agreement with DeepLabV3, real video", "value": "IoU 0.68 / 0.62", "note": "chalkboard / whiteboard"},
+        {"name": "Failure cases", "value": "IoU 0.13 / 0.02", "note": "instructor still for a long time / clothes the color of the board"}
+      ],
+      "source": "experiments/jiwon, eval/evaluate (Jiwon, Jeong-won)"
+    },
+    {
+      "stage": "Stage 3",
+      "title": "Accumulation and keyframes",
+      "metrics": [
+        {"name": "Accumulator, exact pixel check", "value": "20 snapshots", "note": "synthetic and two real videos"},
+        {"name": "Keyframes, synthetic lecture (true masks)", "value": "2 / 2", "note": "full board and board after erasure, within 0.25 % of the true boards"},
+        {"name": "Keyframes, synthetic lecture (offline mask)", "value": "2 / 2 at the right time", "note": "some fresh writing missing: it only lasts 3–5 s in this short clip"},
+        {"name": "Processing speed (720p, PC)", "value": "≈ 0.4 s / frame", "note": "every 5th frame; peak memory 390 MB"}
+      ],
+      "source": "tests/test_keyframes.py, synthetic scenario 'lecture' (Livo)"
+    },
+    {
+      "stage": "Baseline",
+      "title": "DeepLabV3 person segmentation",
+      "metrics": [
+        {"name": "Speed", "value": "0.19 s / frame", "note": "1080p, GPU"},
+        {"name": "Classical mask speed", "value": "9 – 18× slower", "note": "CPU, no learning"},
+        {"name": "Synthetic IoU", "value": "0.11 – 0.49", "note": "does not recognise the drawn instructor: not a fair comparison"}
+      ],
+      "source": "baseline/segment.py, eval/evaluate (Jeong-won)"
+    }
+  ]
+}

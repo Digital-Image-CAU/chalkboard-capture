@@ -98,26 +98,47 @@ On the PC running Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so ot
 
 ### Web app
 
-A small website wraps Stage 1: upload a video, follow the progress, get the slides and one PDF.
+The website runs the three stages for signed-in users: **slides** (video → one image per slide + PDF), **board photo** (corners detected automatically, checked or placed by dragging 4 handles in the browser → straightened and enhanced board) and **lecture video** (instructor removed → one board per full state + PDF). Optional OCR of the results when a model is connected. Accounts need an invitation code; the four **dev** accounts also see the site statistics, every capture and the evaluation results.
 
 ```bash
 pip install -e ".[dev,web]"
-uvicorn web.app:app --reload          # http://127.0.0.1:8000, no password locally
+INVITE_CODE=test DEV_ACCOUNTS=livo:password123 uvicorn web.app:app --reload   # http://127.0.0.1:8000
 ```
 
 ```
-browser ──upload──► FastAPI (web/app.py) ──► background job: extract_slides
-   ▲                    │                       (one job at a time)
-   ├── progress ◄───────┤  GET /api/jobs/{id}
-   └── PNG / PDF ◄──────┘  GET /api/jobs/{id}/slides.pdf, /slides/{k}.png
+browser ──upload──► FastAPI (web/app.py) ──► one background worker: web/jobs.py
+   ▲                    │                     run_slides | run_board | run_video (+ OCR)
+   ├── progress ◄───────┤  GET  /api/jobs/{id}
+   ├── corners ─────────┤  POST /api/jobs/{id}/corners      (board photos)
+   └── PNG / PDF ◄──────┘  GET  /api/jobs/{id}/files/...
+SQLite (web/db.py): accounts (scrypt), sessions (HttpOnly cookie), job history and statistics
 ```
 
-- `web/app.py`: upload (streamed to disk, size limit), job queue in a single worker thread, progress from the frame index, results, HTTP Basic password, automatic clean-up.
-- `web/static/index.html`: one page, no framework (drag & drop, upload and processing progress, slide grid, PDF download, light/dark). A job survives a page refresh (`#job=<id>` in the URL).
-- **Privacy:** the uploaded video is deleted as soon as it is processed; results are deleted after `RETENTION_HOURS`.
+| File | Role |
+| --- | --- |
+| `web/app.py` | routes, accounts and sessions, upload limits, job queue (one job at a time), dev API, clean-up |
+| `web/jobs.py` | the three runners: inputs → `out/<k>.png`, `slides.pdf`, statistics |
+| `web/db.py` | SQLite: users, sessions, jobs (standard library only) |
+| `web/static/` | single-page app, no framework: tools, upload progress, corner editor, results, history, dev pages, light/dark |
+| `web/reports/` | `results.json` (evaluation numbers on the dev page) and any HTML report pages, shown to devs only |
+
+**Privacy:** uploaded videos and photos are deleted as soon as they are processed; result files are deleted after `RETENTION_HOURS` (the job history and its statistics are kept). Users only see their own captures; devs see all of them.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `INVITE_CODE` | empty (sign-up closed) | code asked when creating an account |
+| `DEV_ACCOUNTS` | — | `livo:pw,jinyoung:pw,jiwon:pw,jeongwon:pw`; a dev account without one gets a random password written to `$DATA_DIR/dev_accounts.txt` |
+| `DATA_DIR` | `outputs/web` (`/data` in Docker) | database and jobs |
+| `RETENTION_HOURS` | `48` | result files older than this are deleted |
+| `MAX_UPLOAD_MB` / `MAX_PHOTO_MB` | `2000` / `30` | maximum video / photo size |
+| `STAGE3_MAX_FRAMES` | `1200` | frames processed at most per lecture video (the step grows with the duration) |
+| `REPORTS_DIR` | `web/reports` | where the dev report pages are read |
+| `OCR_URL`, `OCR_MODEL`, `OCR_API_KEY` | — | optional OCR, see [Optional OCR](#optional-ocr) |
+
+**Deployment (Coolify).** The root `Dockerfile` builds the image (Python 3.12, `opencv-python-headless`, non-root user, port 8000).
+In Coolify: Private Repository (GitHub App) → this repo, branch `main` → build pack *Dockerfile* → port `8000` → domain → persistent storage mounted on `/data` → variables `INVITE_CODE`, `DEV_ACCOUNTS` → Deploy. `GET /health` answers without an account for health checks.
+
+--- | --- | --- |
 | `APP_PASSWORD` | empty (no password) | if set, the whole site asks for it (any user name) |
 | `DATA_DIR` | `outputs/web` (`/data` in Docker) | where jobs are stored |
 | `RETENTION_HOURS` | `6` | results older than this are deleted |
@@ -474,13 +495,12 @@ Git workflow:
 - [x] Stage 3: instructor mask (rolling and offline P1/P3), board accumulation, keyframes, scene cuts
 - [x] Synthetic lecture videos with ground-truth masks (8 scenarios, V2 with photographic boards)
 - [x] Neural baseline (DeepLabV3) and evaluation script (`python -m chalkboard_capture.eval.evaluate slides|masks|video`)
-- [x] Website for Stage 1 (upload → slides + PDF), Dockerfile for Coolify, deployed
+- [x] Website: accounts (invitation code, 4 dev accounts), the three stages, corner editor, OCR option, dev statistics; Dockerfile for Coolify
 
 **Next**
 
 - [ ] Stage 3 on real lecture videos: keyframes and processing time
 - [ ] Rebuilt board quality (PSNR, SSIM, recovered area) on videos with a reference image
-- [ ] Website: Stage 2 (photo, corners clicked in the browser) and Stage 3 (lecture video)
 - [x] Optional OCR client (`--ocr`, OpenAI-compatible endpoint: Ollama or hosted)
 - [ ] OCR measurement: character error rate on the original frame vs our rebuilt board
 
