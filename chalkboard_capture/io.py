@@ -49,6 +49,22 @@ def write_image(path: str | Path, img: np.ndarray) -> None:
         raise OSError(f"Cannot write image: {path}")
 
 
+def encode_image(img: np.ndarray, ext: str = ".png", max_side: int | None = None) -> bytes:
+    """Encode a float image (RGB or gray) to PNG/JPEG bytes, e.g. to send it to a server.
+
+    With `max_side`, a larger image is first reduced so its longer side is `max_side`.
+    """
+    out = _to_uint8_bgr(img)
+    if max_side is not None and max(out.shape[:2]) > max_side:
+        scale = max_side / max(out.shape[:2])
+        size = (round(out.shape[1] * scale), round(out.shape[0] * scale))
+        out = cv2.resize(out, size, interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(ext, out)
+    if not ok:
+        raise OSError(f"Cannot encode image as {ext}")
+    return data.tobytes()
+
+
 @dataclass(frozen=True)
 class VideoInfo:
     fps: float

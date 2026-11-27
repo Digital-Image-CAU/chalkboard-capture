@@ -19,6 +19,19 @@ import numpy as np
 from chalkboard_capture import io
 
 
+def run_ocr(args: argparse.Namespace, images: list[tuple[str, np.ndarray]], folder: Path) -> None:
+    """--ocr: write the text of each output image next to it (skipped without a model)."""
+    if not args.ocr:
+        return
+    from chalkboard_capture import ocr
+
+    if not ocr.available():
+        print("OCR skipped: set OCR_URL and OCR_MODEL (see chalkboard_capture/ocr.py)")
+        return
+    n = ocr.write_texts(images, folder)
+    print(f"OCR: {n}/{len(images)} images transcribed" + (f" -> {folder / 'text.md'}" if n else ""))
+
+
 def cmd_slides(args: argparse.Namespace) -> None:
     from chalkboard_capture.slides.detect import extract_slides
 
@@ -36,6 +49,7 @@ def cmd_slides(args: argparse.Namespace) -> None:
         pdf = Path(args.output) / "slides.pdf"
         io.write_pdf(pdf, (s.image for s in slides))
         print(f"{len(slides)} slides written to {args.output} (PNG + {pdf.name})")
+        run_ocr(args, [(f"slide_{k:03d}_f{s.end}", s.image) for k, s in enumerate(slides)], Path(args.output))
     else:
         print("no slide found")
 
@@ -81,6 +95,8 @@ def cmd_board(args: argparse.Namespace) -> None:
     out = enhance_board(img, binarize=args.binarize)
     io.write_image(args.output, out)
     print(f"written {args.output}")
+    output = Path(args.output)
+    run_ocr(args, [(output.stem, out)], output.parent)
 
 
 def cmd_video(args: argparse.Namespace) -> None:
@@ -97,6 +113,7 @@ def cmd_video(args: argparse.Namespace) -> None:
     if keyframes:
         io.write_pdf(Path(args.output) / "slides.pdf", (img for _, img in keyframes))
     print(f"{len(keyframes)} slides written to {args.output} (PNG + slides.pdf)")
+    run_ocr(args, [(f"slide_{k:03d}_f{idx}", img) for k, (idx, img) in enumerate(keyframes)], Path(args.output))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -109,6 +126,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--step", type=int, default=None, help="process one frame out of N (default: 0.5 s)")
     p.add_argument("--threshold", type=float, default=0.03, help="fraction of changed pixels for a slide change")
     p.add_argument("--min-duration", type=float, default=2.0, help="shorter segments are dropped (seconds)")
+    p.add_argument("--ocr", action="store_true",
+                   help="also transcribe the output with the vision model at OCR_URL / OCR_MODEL "
+                        "(optional, skipped when not set or unreachable)")
     p.set_defaults(func=cmd_slides)
 
     p = sub.add_parser("board", help="Stage 2: board photo -> clean board image")
@@ -126,6 +146,9 @@ def main(argv: list[str] | None = None) -> None:
     corners.add_argument("--no-select", action="store_true",
                          help="never open the click window (batch runs): when detection "
                               "fails, the photo is enhanced as it is")
+    p.add_argument("--ocr", action="store_true",
+                   help="also transcribe the output with the vision model at OCR_URL / OCR_MODEL "
+                        "(optional, skipped when not set or unreachable)")
     p.set_defaults(func=cmd_board)
 
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")
@@ -139,6 +162,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--baseline", action="store_true", help="same as --mask baseline")
     p.add_argument("--threshold", type=float, default=0.02,
                    help="minimum change between two output boards (fraction of the board)")
+    p.add_argument("--ocr", action="store_true",
+                   help="also transcribe the output with the vision model at OCR_URL / OCR_MODEL "
+                        "(optional, skipped when not set or unreachable)")
     p.set_defaults(func=cmd_video)
 
     args = parser.parse_args(argv)

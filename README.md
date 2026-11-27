@@ -70,7 +70,7 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 705 passed, 40 skipped (missing local data / torch), 1 xfailed
+pytest                             # 712 passed, 40 skipped (missing local data / torch), 1 xfailed
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
@@ -78,10 +78,23 @@ Command-line usage (each command works as soon as its stage is implemented):
 ```bash
 python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step N] [--threshold 0.03] [--min-duration 2]
 python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize] [--corners=x1,y1,...,x4,y4 | --select | --no-select]
-python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--mask offline|rolling|baseline] [--threshold 0.02]
+python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--mask offline|rolling|baseline] [--threshold 0.02] [--ocr]
 ```
 
 `-e` installs the package in *editable* mode: your changes are picked up without reinstalling.
+
+### Optional OCR
+
+Add `--ocr` to any command to also transcribe its output images with a vision model (one `.txt` per image and a `text.md`). OCR is a **supplementary tool**: our contribution is the clean board it reads. The model runs elsewhere and is called through an OpenAI-compatible API, so only these variables change with where it runs:
+
+```bash
+export OCR_URL=http://<pc-with-the-model>:11434/v1   # Ollama; or a hosted endpoint
+export OCR_MODEL=gemma4                              # the model name on that server
+export OCR_API_KEY=...                               # only for a hosted API
+python -m chalkboard_capture video data/lectures/l1/video.mp4 -o outputs/video --ocr
+```
+
+On the PC running Ollama, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` so other machines can reach it (on a private network such as Tailscale, never open to the internet: Ollama has no password). Without `OCR_URL` / `OCR_MODEL`, or when the server does not answer, the text is skipped and everything else runs as usual.
 
 ### Web app
 
@@ -403,7 +416,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **705 passed, 40 skipped, 1 xfailed.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
+Current result: **712 passed, 40 skipped, 1 xfailed.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
@@ -468,7 +481,8 @@ Git workflow:
 - [ ] Stage 3 on real lecture videos: keyframes and processing time
 - [ ] Rebuilt board quality (PSNR, SSIM, recovered area) on videos with a reference image
 - [ ] Website: Stage 2 (photo, corners clicked in the browser) and Stage 3 (lecture video)
-- [ ] Optional OCR of the output boards (configurable model endpoint)
+- [x] Optional OCR client (`--ocr`, OpenAI-compatible endpoint: Ollama or hosted)
+- [ ] OCR measurement: character error rate on the original frame vs our rebuilt board
 
 ---
 
