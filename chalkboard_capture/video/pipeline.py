@@ -81,6 +81,53 @@ def split_scenes(
             pass
 
 
+def processing_size(width: int, height: int, target: int = 640) -> tuple[int, int]:
+    """(width, height) of the reduced copy the offline mask works on: `target` wide."""
+    if width <= target:
+        return width, height
+    return target, max(1, round(height * target / width))
+
+
+def offline_mask(
+    reader: Callable[[int], tuple[int, np.ndarray]],
+    *,
+    fps: float,
+    frame_count: int,
+    step: int,
+    size: tuple[int, int],
+    start: int = 0,
+    stop: int | None = None,
+    preset: str = "P1",
+) -> MaskFn:
+    """OfflineInstructorMasker as a pipeline mask function, fed with reduced frames.
+
+    `reader(index)` returns the reduced frame (`size`), e.g. io.GridReader. The mask is
+    computed at that size (where the masker works anyway) and scaled back to each full
+    frame by nearest neighbor. Unlike the masker's own __call__, the frame is not read
+    a second time to check it: the pipeline frames and the reader follow the same grid.
+    """
+    from chalkboard_capture.video.mask import OfflineInstructorMasker
+
+    masker = OfflineInstructorMasker(reader, fps=fps, frame_count=frame_count, step=step,
+                                     start=start, stop=stop, processing_size=size, preset=preset)
+    grid: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+
+    def mask_fn(frame: np.ndarray) -> np.ndarray:
+        index = masker.next_frame_index
+        if index is None:
+            raise RuntimeError("more frames than the video has")
+        _, small = reader(index)
+        mask = masker.mask_frame(index, small)
+        shape = frame.shape[:2]
+        if shape not in grid:
+            y = np.arange(shape[0], dtype=np.int64) * mask.shape[0] // shape[0]
+            x = np.arange(shape[1], dtype=np.int64) * mask.shape[1] // shape[1]
+            grid[shape] = (y[:, None], x[None, :])
+        return mask[grid[shape]]
+
+    return mask_fn
+
+
 def fill_unknown(board: np.ndarray, known: np.ndarray | None) -> np.ndarray:
     """Board with never-seen pixels set to the median board color (not black)."""
     if known is None or known.all() or not known.any():
@@ -96,8 +143,12 @@ def process_video(
     threshold: float = 0.02,
     enhance: bool = True,
     cut_fraction: float = CUT_FRACTION,
+    min_age: int = 0,
 ) -> list[tuple[int, np.ndarray]]:
     """Return the list of (frame_index, slide) for a lecture video.
+
+    `min_age` (frames): writing must have been on the board this long for its
+    disappearance to count as an erasure (keyframes.select_keyframes).
 
     Without `mask_fn`, each scene gets a new InstructorMasker. A given `mask_fn` is
     used for the whole video.
@@ -107,6 +158,6 @@ def process_video(
     for scene in split_scenes(frames, cut_fraction):
         acc.reset()
         states = board_states(scene, mask_fn or InstructorMasker(), acc)
-        for idx, board, known in select_keyframes_known(states, threshold):
+        for idx, board, known in select_keyframes_known(states, threshold, min_age):
             keyframes.append((idx, enhance_board(fill_unknown(board, known)) if enhance else board))
     return keyframes

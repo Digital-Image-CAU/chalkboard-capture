@@ -146,7 +146,9 @@ def run_video(folder: Path, video: Path, params: dict, progress: Progress, max_f
     mask_fn = make_mask_fn(mask, video, step=step)
     frames = _track(io.iter_frames(video, step=step), info.frame_count, progress, 0, 0.95)
     start = time.perf_counter()
-    keyframes = process_video(frames, mask_fn=mask_fn)
+    # Writing must stay 20 s on the board for its disappearance to count as an
+    # erasure: instructor ghosts the mask missed do not create extra boards.
+    keyframes = process_video(frames, mask_fn=mask_fn, min_age=round(20 * info.fps))
     seconds = time.perf_counter() - start
     if not keyframes:
         raise ValueError("No board content found in this video.")

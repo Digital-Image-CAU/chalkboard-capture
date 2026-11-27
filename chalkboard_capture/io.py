@@ -120,6 +120,84 @@ def iter_frames(
         cap.release()
 
 
+class GridReader:
+    """Random access to the frames start, start + step, ... of a video, decoded once, in order.
+
+    For OfflineInstructorMasker, which reads ~20 frames around each processed frame:
+    seeking in a video decodes from the previous keyframe, so reopening the file for
+    every read is very slow. Here the video is read sequentially, each frame is
+    reduced to `size` = (width, height) by nearest-neighbor indexing (the same mapping
+    as OfflineInstructorMasker) and kept as uint8, only within a sliding window of
+    `keep` frames behind the furthest frame read (about 80 MB for 120 frames at
+    640 x 360). Frames before the window cannot be read again.
+
+    A request past the real end of the video (the frame count reported by OpenCV can
+    be too large) returns the last frame with the requested index.
+    """
+
+    def __init__(self, path: str | Path, step: int, size: tuple[int, int], start: int = 0, keep: int = 160):
+        if step < 1 or keep < 1:
+            raise ValueError("step and keep must be >= 1")
+        self.step, self.start, self.keep = step, start, keep
+        self.size = (int(size[0]), int(size[1]))
+        self._cap = cv2.VideoCapture(str(path))
+        if not self._cap.isOpened():
+            raise FileNotFoundError(f"Cannot open video: {path}")
+        if start:
+            self._cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+        self._next = start          # next frame index of the capture
+        self._frames: dict[int, np.ndarray] = {}
+        self._last: int | None = None   # last grid index decoded
+        self._ended = False
+        self._map: tuple[np.ndarray, np.ndarray] | None = None
+
+    def _reduce(self, bgr: np.ndarray) -> np.ndarray:
+        if self._map is None:
+            width, height = self.size
+            y = np.arange(height, dtype=np.int64) * bgr.shape[0] // height
+            x = np.arange(width, dtype=np.int64) * bgr.shape[1] // width
+            self._map = (y[:, None], x[None, :])
+        return np.ascontiguousarray(bgr[self._map][..., ::-1])  # BGR -> RGB, uint8
+
+    def _advance(self) -> bool:
+        """Decode the next grid frame; False at the end of the video."""
+        while not self._ended:
+            on_grid = (self._next - self.start) % self.step == 0
+            if on_grid:
+                ok, frame = self._cap.read()
+            else:
+                ok, frame = self._cap.grab(), None
+            if not ok:
+                self._ended = True
+                self._cap.release()
+                return False
+            index = self._next
+            self._next += 1
+            if on_grid:
+                self._frames[index] = self._reduce(frame)
+                self._last = index
+                for old in [i for i in self._frames if i < index - self.keep * self.step]:
+                    del self._frames[old]
+                return True
+        return False
+
+    def __call__(self, index: int) -> tuple[int, np.ndarray]:
+        if index < self.start or (index - self.start) % self.step:
+            raise ValueError(f"frame {index} is not on the grid start={self.start}, step={self.step}")
+        while (self._last is None or self._last < index) and self._advance():
+            pass
+        if index in self._frames:
+            frame = self._frames[index]
+        elif self._ended and self._last is not None and index > self._last:
+            frame = self._frames[self._last]
+        else:
+            raise ValueError(f"frame {index} is no longer kept (window of {self.keep} frames)")
+        return index, frame.astype(np.float32) / 255.0
+
+    def close(self) -> None:
+        self._cap.release()
+
+
 def write_video(path: str | Path, frames: Iterable[np.ndarray], fps: float) -> None:
     """Write float frames (RGB or gray, all the same size) to an .mp4 file."""
     path = Path(path)

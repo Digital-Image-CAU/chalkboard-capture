@@ -321,9 +321,16 @@ frame t ─┬─► |frame − B| > T ─────────┐
 | Ink map | On a ~320 px wide copy, a pixel is ink when it differs from its neighborhood mean: chalk or marker, the polarity does not matter. Never-seen pixels (`known` False) are ignored, so the board appearing as the instructor moves is not a change. |
 | Keep the fullest state | A copy of the most complete board since the last keyframe (the accumulator updates its board in place). |
 | Erasure | When ≥ 20 % of that state's ink is gone, it becomes a keyframe. Erasing is gradual, so the loss is measured against the fullest state, not the previous frame. |
-| End of video | The last kept state is the last keyframe. A keyframe within `--threshold` of the previous one is not repeated. |
+| Old writing only (`--min-age 20`) | Only ink that stayed ≥ 20 s counts as erased. When the mask misses an instructor standing still, they are copied onto the board ("ghost"); the ghost leaving must not look like an erasure. |
+| End of video | The last board is the last keyframe; if the video ends during a partial erasure, the board before it is output too. A keyframe within `--threshold` of the previous one is not repeated. |
 
-On the synthetic `lecture` scenario with the ground-truth masks: exactly 2 keyframes, the full board (68 strokes) and the board after the erasure (27 strokes), each within 0.25 % of the true board.
+| Video | Keyframes | Notes |
+| --- | --- | --- |
+| Synthetic `lecture` (true masks) | 2 / 2 | full board and board after erasure, within 0.06 % of the true boards |
+| LectureMath `chalk_short_spring` (144 s, 720p) | 2 / 2 | at 131.8 s and 144 s, ground truth 130.4 s and 140.4 s; no instructor in front, a small arm ghost on the first |
+| AccessMath `clipA`, `clipB` (whiteboard, writing only) | 1 each | the full board, clean |
+
+Speed: about 2 min for the 144 s 720p video and 1 min 40 for 80 s of 1080p on a PC (every 5th frame), under 1 GB of memory. The offline mask reads ~20 frames around each frame: `io.GridReader` decodes the video once, in order, and keeps a sliding window of reduced frames (13–21× faster than seeking for every read, same masks).
 
 **Scenes:** the video is split at camera cuts (more than 60 % of the picture changes at once) and the accumulator is `reset()` for each scene, so two views are never mixed. Tripod recordings are one scene.
 

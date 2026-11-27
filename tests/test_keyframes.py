@@ -166,3 +166,32 @@ def test_accumulator_states_feed_keyframes():
     no_person = lambda frame: np.zeros(frame.shape[:2], bool)  # noqa: E731
     keyframes = select_keyframes(pipeline.board_states(frames, no_person, acc))
     assert [i for i, _ in keyframes] == [3]
+
+
+def test_a_ghost_that_goes_away_is_not_an_erasure():
+    # The mask missed a still instructor: a big textured blob sits on the board for a
+    # few states, then leaves. With min_age, only the final clean board comes out.
+    clean = board(5)
+    ghost = clean.copy()
+    ghost[80:170, 120:220] = 0.6
+    ghost[80:170:6, 120:220] = 0.95  # striped shirt: lots of "ink"
+    states = [(0, clean), (10, ghost), (20, ghost), (30, ghost), (40, clean), (50, clean)]
+    assert [i for i, _ in select_keyframes(states, min_age=100)] == [50]
+    # Without it, the blob leaving looks like an erasure.
+    assert len(select_keyframes(states, min_age=0)) == 2
+
+
+def test_partial_erasure_at_the_end_gives_both_boards():
+    # 10 lines written long ago; at the end one is erased (10 %) and one is added.
+    full = board(10)
+    final = board(10, start=1)
+    final[10 + 12 * 12:10 + 12 * 12 + 2, 20:300] = CHALK
+    states = [(i * 10, full) for i in range(5)] + [(50, final)]
+    keyframes = select_keyframes(states)
+    assert [i for i, _ in keyframes] == [40, 50]
+    np.testing.assert_array_equal(keyframes[1][1], final)
+
+
+def test_min_age_must_be_positive():
+    with pytest.raises(ValueError):
+        select_keyframes([], min_age=-1)

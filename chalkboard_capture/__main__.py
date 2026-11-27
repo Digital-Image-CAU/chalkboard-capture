@@ -105,8 +105,10 @@ def cmd_video(args: argparse.Namespace) -> None:
 
     method = "baseline" if args.baseline else args.mask
     mask_fn = make_mask_fn(method, args.input, step=args.step)
+    fps = io.video_info(args.input).fps or 30.0
     keyframes = process_video(
-        io.iter_frames(args.input, step=args.step), mask_fn=mask_fn, threshold=args.threshold
+        io.iter_frames(args.input, step=args.step), mask_fn=mask_fn, threshold=args.threshold,
+        min_age=round(args.min_age * fps),
     )
     for k, (idx, img) in enumerate(keyframes):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{idx}.png", img)
@@ -162,6 +164,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--baseline", action="store_true", help="same as --mask baseline")
     p.add_argument("--threshold", type=float, default=0.02,
                    help="minimum change between two output boards (fraction of the board)")
+    p.add_argument("--min-age", type=float, default=20.0,
+                   help="seconds writing must stay on the board for its disappearance to count as "
+                        "an erasure (ignores instructor ghosts the mask missed; default: 20)")
     p.add_argument("--ocr", action="store_true",
                    help="also transcribe the output with the vision model at OCR_URL / OCR_MODEL "
                         "(optional, skipped when not set or unreachable)")

@@ -17,6 +17,11 @@ it holds the most content, plus the board at the end of the video. So:
    state becomes a keyframe, and the current state starts the next one.
 4. At the end, the kept state is the last keyframe.
 
+With `min_age`, only ink that was on the board for at least `min_age` frames counts
+as erased. Real writing stays for minutes before it is erased; a "ghost" (part of
+an instructor the mask missed while they stood still, copied onto the board) only
+stays while they stand there, and must not look like an erasure when it goes.
+
 A new keyframe is only emitted if it differs from the previous one by more than
 `threshold` (fraction of the board area), so the same board is never output twice.
 """
@@ -100,71 +105,98 @@ def _states(
 def select_keyframes(
     states: Iterable[tuple[int, np.ndarray] | tuple[int, np.ndarray, np.ndarray | None]],
     threshold: float = 0.02,
+    min_age: int = 0,
 ) -> list[tuple[int, np.ndarray]]:
     """Return (frame_index, board) for each distinct board state.
 
     `states` yields (frame_index, board) or (frame_index, board, known); `board` may
     be None before the first update. The boards in `states` are mutated by the
-    accumulator: the returned boards are copies.
+    accumulator: the returned boards are copies. `min_age` (frames): ink younger than
+    this disappearing is not an erasure (see the module docstring).
     """
-    return [(index, board) for index, board, _ in select_keyframes_known(states, threshold)]
+    return [(index, board) for index, board, _ in select_keyframes_known(states, threshold, min_age)]
 
 
 def select_keyframes_known(
     states: Iterable[tuple[int, np.ndarray] | tuple[int, np.ndarray, np.ndarray | None]],
     threshold: float = 0.02,
+    min_age: int = 0,
 ) -> list[tuple[int, np.ndarray, np.ndarray | None]]:
     """Same as select_keyframes, with a copy of each keyframe's `known` map (or None)."""
     if not 0 <= threshold <= 1:
         raise ValueError("threshold must be in [0, 1]")
+    if min_age < 0:
+        raise ValueError("min_age must be >= 0")
+    since: np.ndarray | None = None      # frame index where each ink pixel appeared (-1: no ink)
+    lost_age: np.ndarray | None = None   # how long a pixel had ink when it disappeared
     keyframes: list[tuple[int, np.ndarray, np.ndarray | None]] = []
     last_ink: np.ndarray | None = None   # ink of the last emitted keyframe
     kept: _State | None = None           # most complete state since that keyframe
     erasing = False                      # after an erasure, until the board fills again
+    ref: np.ndarray | None = None        # old writing seen since the last keyframe
 
-    def emit(state: _State) -> None:
+    def emit(state: _State, final: bool = False) -> None:
+        # The last board of a video is the one students want most: it is only
+        # dropped when it is almost exactly the previous keyframe.
         nonlocal last_ink
         if state.count == 0:
             return
-        if last_ink is not None and np.count_nonzero(last_ink ^ state.ink) / state.ink.size <= threshold:
+        limit = threshold / 4 if final else threshold
+        if last_ink is not None and np.count_nonzero(last_ink ^ state.ink) / state.ink.size <= limit:
             return
         keyframes.append((state.index, state.board, state.known))
         last_ink = state.ink
 
+    last = None   # (index, board, known, ink, lost) of the latest state
     for index, board, known in _states(states):
         if board is None:
             continue
         ink = ink_map(board, known)
         count = int(np.count_nonzero(ink))
+        if since is None or since.shape != ink.shape:
+            since = np.full(ink.shape, -1, np.int64)
+            lost_age = np.zeros(ink.shape, np.int64)
+        had = since >= 0
+        vanished = had & ~ink
+        lost_age[vanished] = index - since[vanished]
+        lost_age[ink] = 0
+        since[vanished] = -1
+        since[ink & ~had] = index
+        old = ink & (index - since >= min_age)   # writing that has been there long enough
+        last = (index, board, known, ink, 0.0)
         if kept is None or kept.ink.shape != ink.shape:
             if kept is not None:
                 emit(kept)
-            kept = _State.of(index, board, known, ink)
+            kept, ref = _State.of(index, board, known, ink), old.copy()
             continue
         if erasing:
             # Follow the board down while the erasure goes on, so the next keyframe
             # starts from the cleaned board; writing again ends the erasure.
             erasing = count <= kept.count
-            kept = _State.of(index, board, known, ink)
+            kept, ref = _State.of(index, board, known, ink), old.copy()
             continue
-        gone = np.count_nonzero(kept.ink & ~ink)
-        lost = gone / kept.count if kept.count else 0.0
+        # `ref`: all the old writing seen since the last keyframe. Erasing is gradual,
+        # so the loss is measured against it, not against the previous state.
+        ref |= old
+        gone = np.count_nonzero(ref & ~ink & (lost_age >= min_age))
+        total = np.count_nonzero(ref)
+        lost = gone / total if total else 0.0
+        last = (index, board, known, ink, lost)
         if lost >= ERASED and gone / ink.size > threshold / 2:
-            # Erasure: the kept state was the fullest board, keep it. Erasing is
-            # gradual, so `lost` is measured against the fullest state, not the
-            # previous one.
+            # Erasure: the kept state is the last board before it started.
             emit(kept)
-            kept = _State.of(index, board, known, ink)
+            kept, ref = _State.of(index, board, known, ink), old.copy()
             erasing = True
-        elif count >= kept.count and lost <= CONTINUES:
-            # Same board with (more) writing: this state replaces the kept one.
+        elif lost <= CONTINUES:
+            # No old writing lost (more writing, or only a ghost that went away):
+            # the latest board is the best picture so far.
             kept = _State.of(index, board, known, ink)
-        elif count > kept.count * (1 + CONTINUES):
-            # Some ink gone but clearly more gained (mask leftovers that cleared
-            # while the instructor wrote): still the fuller board.
-            kept = _State.of(index, board, known, ink)
-        # Otherwise (a little ink gone, nothing gained): mask leftovers or an
-        # erasure that has just started; keep the fuller state.
+        # Otherwise an erasure may be starting: keep the board from before it.
     if kept is not None:
-        emit(kept)
+        if last is not None and last[0] != kept.index and last[4] > CONTINUES and not erasing:
+            # The video ends during a partial erasure (some old writing gone, maybe
+            # new writing): the board before it and the final board both matter.
+            emit(kept)
+            kept = _State.of(*last[:4])
+        emit(kept, final=True)
     return keyframes

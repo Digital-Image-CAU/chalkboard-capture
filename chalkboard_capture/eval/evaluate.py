@@ -250,18 +250,17 @@ def make_mask_fn(
     if method == "offline":
         from chalkboard_capture.video import mask as mask_module
 
-        offline = getattr(mask_module, "OfflineInstructorMasker", None)
-        if offline is None:
+        if getattr(mask_module, "OfflineInstructorMasker", None) is None:
             raise NotImplementedError("OfflineInstructorMasker")
+        from chalkboard_capture.video.pipeline import offline_mask, processing_size
+
         info = io.video_info(video)
-        return offline(
-            frame_reader(video),
-            fps=info.fps,
-            frame_count=info.frame_count,
-            step=step,
-            start=start,
-            stop=stop,
-        )
+        size = processing_size(info.width, info.height)
+        # The masker reads frames up to 10 s around each target: keep 20 s of grid frames.
+        keep = int(np.ceil(2 * 10.0 * info.fps / step)) + 4
+        reader = io.GridReader(video, step=step, size=size, start=start, keep=keep)
+        return offline_mask(reader, fps=info.fps, frame_count=info.frame_count, step=step,
+                            size=size, start=start, stop=stop)
     raise ValueError(f"unknown mask method {method!r}, expected one of {MASK_METHODS}")
 
 
