@@ -2,7 +2,7 @@
 
     python -m chalkboard_capture slides lecture.mp4 -o outputs/slides
     python -m chalkboard_capture board photo.jpg -o outputs/board.png [--binarize] [--corners=x1,y1,...,x4,y4 | --select | --no-select]
-    python -m chalkboard_capture video lecture.mp4 -o outputs/video [--baseline]
+    python -m chalkboard_capture video lecture.mp4 -o outputs/video [--mask offline|rolling|baseline]
 
 Write the corners with "=" (--corners=-40,40,...): a value starting with "-" after a
 space is read by argparse as another option. Negative coordinates are needed when the
@@ -84,14 +84,14 @@ def cmd_board(args: argparse.Namespace) -> None:
 
 
 def cmd_video(args: argparse.Namespace) -> None:
+    from chalkboard_capture.eval.evaluate import make_mask_fn
     from chalkboard_capture.video.pipeline import process_video
 
-    mask_fn = None
-    if args.baseline:
-        from chalkboard_capture.baseline.segment import PersonSegmenter
-
-        mask_fn = PersonSegmenter()
-    keyframes = process_video(io.iter_frames(args.input, step=args.step), mask_fn=mask_fn)
+    method = "baseline" if args.baseline else args.mask
+    mask_fn = make_mask_fn(method, args.input, step=args.step)
+    keyframes = process_video(
+        io.iter_frames(args.input, step=args.step), mask_fn=mask_fn, threshold=args.threshold
+    )
     for k, (idx, img) in enumerate(keyframes):
         io.write_image(Path(args.output) / f"slide_{k:03d}_f{idx}.png", img)
     if keyframes:
@@ -131,8 +131,14 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("video", help="Stage 3: lecture video -> slides without the instructor")
     p.add_argument("input")
     p.add_argument("-o", "--output", default="outputs/video")
-    p.add_argument("--step", type=int, default=5)
-    p.add_argument("--baseline", action="store_true", help="use the neural person mask")
+    p.add_argument("--step", type=int, default=5, help="use every N-th frame (default: 5)")
+    p.add_argument("--mask", choices=("offline", "rolling", "baseline"), default="offline",
+                   help="instructor mask: offline = classical, looks before and after each "
+                        "frame (default); rolling = classical, past frames only, needs a "
+                        "warm-up; baseline = DeepLabV3 person segmentation (needs torch)")
+    p.add_argument("--baseline", action="store_true", help="same as --mask baseline")
+    p.add_argument("--threshold", type=float, default=0.02,
+                   help="minimum change between two output boards (fraction of the board)")
     p.set_defaults(func=cmd_video)
 
     args = parser.parse_args(argv)

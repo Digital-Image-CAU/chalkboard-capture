@@ -70,15 +70,15 @@ uv venv && source .venv/bin/activate
 pip install -e ".[dev]"            # or: uv pip install -e ".[dev]"
 pip install -e ".[dev,baseline]"   # only if you work on the PyTorch baseline
 
-pytest                             # 655 passed, 39 skipped (missing local data), 1 xfailed
+pytest                             # 705 passed, 40 skipped (missing local data / torch), 1 xfailed
 ```
 
 Command-line usage (each command works as soon as its stage is implemented):
 
 ```bash
 python -m chalkboard_capture slides data/slides/lecture.mp4     -o outputs/slides  [--step N] [--threshold 0.03] [--min-duration 2]
-python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize]
-python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--baseline]
+python -m chalkboard_capture board  data/boards/photo.jpg       -o outputs/board.png [--binarize] [--corners=x1,y1,...,x4,y4 | --select | --no-select]
+python -m chalkboard_capture video  data/lectures/l1/video.mp4  -o outputs/video   [--step 5] [--mask offline|rolling|baseline] [--threshold 0.02]
 ```
 
 `-e` installs the package in *editable* mode: your changes are picked up without reinstalling.
@@ -280,6 +280,19 @@ frame t ─┬─► |frame − B| > T ─────────┐
 | Remove small components | The instructor is one big blob; everything else is noise. |
 | Safety dilation | **Too big is better than too small**: an over-masked pixel is recovered later, an under-masked one leaves a "ghost" of the instructor in the reconstruction. |
 
+**Keyframes** (`video/keyframes.py`): a board fills up while the instructor writes, then is erased. The useful pictures are the board **just before each erasure** (when it holds the most content) and the board at the end.
+
+| Step | Why |
+| --- | --- |
+| Ink map | On a ~320 px wide copy, a pixel is ink when it differs from its neighborhood mean: chalk or marker, the polarity does not matter. Never-seen pixels (`known` False) are ignored, so the board appearing as the instructor moves is not a change. |
+| Keep the fullest state | A copy of the most complete board since the last keyframe (the accumulator updates its board in place). |
+| Erasure | When ≥ 20 % of that state's ink is gone, it becomes a keyframe. Erasing is gradual, so the loss is measured against the fullest state, not the previous frame. |
+| End of video | The last kept state is the last keyframe. A keyframe within `--threshold` of the previous one is not repeated. |
+
+On the synthetic `lecture` scenario with the ground-truth masks: exactly 2 keyframes, the full board (68 strokes) and the board after the erasure (27 strokes), each within 0.25 % of the true board.
+
+**Scenes:** the video is split at camera cuts (more than 60 % of the picture changes at once) and the accumulator is `reset()` for each scene, so two views are never mixed. Tripod recordings are one scene.
+
 **Accumulation:** `BoardAccumulator` keeps the reconstructed `board` and a `known` mask (pixels seen at least once without the instructor). When the instructor moves, hidden content is revealed and copied in. `known` gives the *recovered area* metric and lets us mark never-seen regions instead of guessing them.
 
 If the instructor leaves the board at some point, the whole board is recovered at once: one pipeline covers both situations.
@@ -390,7 +403,7 @@ pytest -rs      # also show why tests are skipped
 | | `test_label` | 2 components in 8-connectivity, 3 in 4-connectivity on a diagonal case. |
 | | `test_otsu_bimodal` | Otsu threshold falls between the two modes. |
 
-Current result: **655 passed, 39 skipped, 1 xfailed.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
+Current result: **705 passed, 40 skipped, 1 xfailed.** (`test_web.py` uploads a synthetic video to the API and checks the PDF and the password; it is skipped without the `web` extra.) (`test_slides.py` runs Stage 1 on a synthetic recording with a corrupted frame and a black transition.) Add a test for every primitive you write.
 
 ---
 
@@ -440,28 +453,22 @@ Git workflow:
 
 **Done**
 
-- [x] Repository and README
-- [x] Package structure, `pyproject.toml`, `.gitignore`
-- [x] `io.py`: image/video read and write, streamed frames, RGB float32 conversion
-- [x] Command-line interface with one sub-command per stage
-- [x] Stage 3 pipeline glue with an injectable mask function
-- [x] Signatures and docstrings for every algorithm
-- [x] Compositions: `opening`, `closing`, `remove_small`, `keep_largest`, `fill_holes`, `psnr`, `recovered_area`
-- [x] Test setup: 3 I/O tests passing, 6 primitive tests ready
-- [x] `CONTRIBUTING.md`, data layout, experiments folder
+- [x] Repository, package structure, conventions, `CONTRIBUTING.md`
+- [x] `io.py`: image/video read and write, streamed frames, PDF export, click window for board corners
+- [x] `core/` primitives: filters, color, histogram, geometry (homography, warp) · morphology, components
+- [x] Stage 1: `extract_slides`, 12/12 slide changes on the hand-checked recording (precision 1.0, recall 1.0)
+- [x] Stage 2: illumination normalization, contrast, binarization; automatic board detection and rectification (`--corners` / click window when detection fails)
+- [x] Stage 3: instructor mask (rolling and offline P1/P3), board accumulation, keyframes, scene cuts
+- [x] Synthetic lecture videos with ground-truth masks (8 scenarios, V2 with photographic boards)
+- [x] Neural baseline (DeepLabV3) and evaluation script (`python -m chalkboard_capture.eval.evaluate slides|masks|video`)
+- [x] Website for Stage 1 (upload → slides + PDF), Dockerfile for Coolify, deployed
 
 **Next**
 
-- [ ] Data collection for the three stages
-- [ ] `core/` primitives: filters, color, histogram (board) · morphology, components (mask)
-- [x] Stage 1: `extract_slides` — 13/13 slides on the first real recording (16 min), ~20 s of processing
-- [ ] Stage 1: verify the ground truth by hand, record more test videos
-- [x] Website for Stage 1 (upload → slides + PDF), Dockerfile for Coolify
-- [ ] Deploy the website on Coolify
-- [ ] Stage 2: illumination normalization and adaptive threshold, then board detection and rectification
-- [ ] Stage 3: instructor mask, accumulation, keyframes
-- [ ] Synthetic test video with ground-truth masks
-- [ ] Neural baseline and evaluation (PSNR, SSIM, recovered area, slide-change precision/recall)
+- [ ] Stage 3 on real lecture videos: keyframes and processing time
+- [ ] Rebuilt board quality (PSNR, SSIM, recovered area) on videos with a reference image
+- [ ] Website: Stage 2 (photo, corners clicked in the browser) and Stage 3 (lecture video)
+- [ ] Optional OCR of the output boards (configurable model endpoint)
 
 ---
 

@@ -33,10 +33,10 @@ pytest
 
 | Area | Files | Owner |
 | --- | --- | --- |
-| Architecture, Stage 1, accumulation, keyframes | `io.py`, `slides/`, `video/accumulate.py`, `video/keyframes.py`, `video/pipeline.py` | TODO |
-| Board / illumination (Stage 2) | `core/color.py`, `core/filters.py`, `core/histogram.py`, `core/geometry.py`, `board/` | TODO |
-| Instructor mask | `core/morphology.py`, `core/components.py`, `video/mask.py` | TODO |
-| Data, evaluation, baseline | `data/`, `eval/`, `baseline/` | TODO |
+| Architecture, Stage 1, keyframes, website | `io.py`, `slides/`, `video/keyframes.py`, `video/pipeline.py`, `web/` | Livo (Livoooo) |
+| Board / illumination (Stage 2) | `core/color.py`, `core/filters.py`, `core/histogram.py`, `core/geometry.py`, `board/` | Jinyoung (Jin0) |
+| Instructor mask, accumulation | `core/morphology.py`, `core/components.py`, `video/mask.py`, `video/accumulate.py`, synthetic data | Jiwon (yjione) |
+| Data, evaluation, baseline | `data/`, `eval/`, `baseline/`, OCR | Jeong-won (garden0324) |
 
 ## Git workflow
 
