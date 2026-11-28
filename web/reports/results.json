@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "sections": [
     {
       "stage": "Stage 1",
@@ -72,19 +72,24 @@
           "note": "0.371 → 0.683 on the stationary-instructor case"
         },
         {
+          "name": "Photo-style instructor IoU (true masks)",
+          "value": "P1 0.19 – 0.74 · P3 0.82 – 0.89",
+          "note": "5 clips of 30 s; DeepLabV3 0.90 – 0.95. P1 loses an instructor who stands still (≈ 0.2), P3 does not (0.82 – 0.85)"
+        },
+        {
           "name": "Recall",
           "value": "≈ 1",
           "note": "the mask rather covers too much than too little"
         },
         {
           "name": "Agreement with DeepLabV3, real video",
-          "value": "IoU 0.68 / 0.62",
-          "note": "chalkboard / whiteboard"
+          "value": "P1 0.68 / 0.61 · P3 0.65 / 0.72",
+          "note": "IoU, chalkboard / whiteboard; agreement with the baseline, not accuracy (no true masks)"
         },
         {
           "name": "Failure cases",
           "value": "IoU 0.13 / 0.02",
-          "note": "instructor still for a long time / clothes the color of the board"
+          "note": "4 s synthetic clips: instructor still the whole clip / clothes the color of the board"
         }
       ],
       "source": "experiments/jiwon, eval/evaluate (Jiwon, Jeong-won)"
@@ -127,23 +132,50 @@
       "source": "python -m chalkboard_capture video, tests/test_keyframes.py (Livo)"
     },
     {
+      "stage": "Stage 3",
+      "title": "Quality of the rebuilt board",
+      "metrics": [
+        {
+          "name": "PSNR, no mask → P3",
+          "value": "26.9 → 41.4 dB",
+          "note": "photo-style instructor, 5 clips, mean over each clip against the clean board; P1 35.4, DeepLabV3 47.0, true masks 49.7"
+        },
+        {
+          "name": "SSIM, no mask → P3",
+          "value": "0.948 → 0.985",
+          "note": "P1 0.967, DeepLabV3 0.994, true masks 0.996"
+        },
+        {
+          "name": "Real whiteboard video (clipB)",
+          "value": "19.7 → 25.8 dB",
+          "note": "last 10 s before a clean reference frame; P1 17.8 (the standing instructor stays in the board), DeepLabV3 24.1"
+        },
+        {
+          "name": "Drawn instructor, 8 scenarios",
+          "value": "24.1 → 31.8 dB",
+          "note": "P1 31.0, DeepLabV3 25.9 (not fair to it), true masks 40.8"
+        }
+      ],
+      "source": "experiments/jeongwon/evaluate_reconstruction.py, evaluate_real_video.py (Jeong-won)"
+    },
+    {
       "stage": "Baseline",
       "title": "DeepLabV3 person segmentation",
       "metrics": [
         {
           "name": "Speed",
-          "value": "0.19 s / frame",
-          "note": "1080p, GPU"
+          "value": "0.12 / 0.20 s / frame",
+          "note": "720p / 1080p, GPU (Apple MPS)"
         },
         {
           "name": "Classical mask speed",
-          "value": "9 – 18× slower",
-          "note": "CPU, no learning"
+          "value": "1.1 – 1.7× the baseline time",
+          "note": "0.19 – 0.23 s per frame on CPU; it was 9 – 18× before the video was read once in order"
         },
         {
           "name": "Synthetic IoU",
-          "value": "0.11 – 0.49",
-          "note": "does not recognise the drawn instructor: not a fair comparison"
+          "value": "0.90 – 0.95 photo-style · 0.11 – 0.49 drawn",
+          "note": "true masks; it does not recognise the drawn instructor, so only the photo-style clips are a fair comparison"
         }
       ],
       "source": "baseline/segment.py, eval/evaluate (Jeong-won)"
