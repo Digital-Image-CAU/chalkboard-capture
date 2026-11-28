@@ -242,7 +242,8 @@ def me(user: dict = Depends(current_user)) -> dict:
 
     return {
         "username": user["username"], "role": user["role"],
-        "ocr_available": ocr.available(),
+        "ocr_configured": ocr.available(),
+        "ocr_available": ocr.reachable(),
         "limits": {"max_upload_mb": MAX_UPLOAD_MB, "max_photo_mb": MAX_PHOTO_MB,
                    "retention_hours": RETENTION_HOURS, "stage3_max_frames": STAGE3_MAX_FRAMES},
     }

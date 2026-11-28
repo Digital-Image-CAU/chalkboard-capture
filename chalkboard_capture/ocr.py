@@ -122,3 +122,31 @@ def write_texts(
 def available(config: OcrConfig | None = None) -> bool:
     """True when OCR is configured (it may still fail if the server is down)."""
     return (config or OcrConfig.from_env()) is not None
+
+
+_reachable_cache: dict[str, tuple[float, bool]] = {}
+
+
+def reachable(config: OcrConfig | None = None, timeout: float = 2.0, cache_seconds: float = 60.0) -> bool:
+    """True when the model server answers now (GET <url>/models), cached for a minute.
+
+    For a model on a teammate's PC: the website only offers OCR while that PC is on.
+    """
+    import time
+
+    config = config or OcrConfig.from_env()
+    if config is None:
+        return False
+    now = time.time()
+    cached = _reachable_cache.get(config.url)
+    if cached and now - cached[0] < cache_seconds:
+        return cached[1]
+    headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
+    try:
+        request = urllib.request.Request(f"{config.url}/models", headers=headers)
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            ok = response.status == 200
+    except (OSError, ValueError):
+        ok = False
+    _reachable_cache[config.url] = (now, ok)
+    return ok

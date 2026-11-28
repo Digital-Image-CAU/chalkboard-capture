@@ -198,7 +198,9 @@ function newJobPage(kind) {
         <label class="check"><input type="checkbox" id="ocr" ${me.ocr_available ? "" : "disabled"}>
           <span><b>Also extract the text</b> (OCR, experimental)<br><span class="muted small">${me.ocr_available
             ? "A vision model reads the clean result. This adds time per image."
-            : "Not available right now: no text model is connected to the server."}</span></span></label>
+            : me.ocr_configured
+              ? "Not available right now: the text model is offline (the computer running it is off). Try again later."
+              : "Not available: no text model is connected to the server."}</span></span></label>
       </div>
       <div id="up" class="hidden stack"><div class="spread"><b id="up-name"></b><span class="muted num" id="up-pct"></span></div><div class="bar"><div id="up-bar"></div></div></div>
       <div id="new-error" class="error-box hidden"></div>

@@ -115,3 +115,27 @@ def test_cli_ocr_without_model(tmp_path, monkeypatch, capsys):
     main(["board", str(photo), "-o", str(tmp_path / "board.png"), "--no-select", "--ocr"])
     assert (tmp_path / "board.png").exists()
     assert "OCR skipped" in capsys.readouterr().out
+
+
+class Models(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        ok = self.path == "/v1/models"
+        self.send_response(200 if ok else 404)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"data": []}')
+
+    def log_message(self, *args):
+        pass
+
+
+def test_reachable():
+    httpd = HTTPServer(("127.0.0.1", 0), Models)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        up = ocr.OcrConfig(url=f"http://127.0.0.1:{httpd.server_address[1]}/v1", model="m")
+        assert ocr.reachable(up, cache_seconds=0)
+    finally:
+        httpd.shutdown()
+    down = ocr.OcrConfig(url="http://127.0.0.1:9/v1", model="m")
+    assert not ocr.reachable(down, timeout=1, cache_seconds=0)
