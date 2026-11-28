@@ -190,8 +190,9 @@ function newJobPage(kind) {
       </label>
       <div class="options">
         ${kind === "video" ? `<label class="field"><span>Instructor mask</span><select id="mask">
-          <option value="offline">Looks before and after each moment (recommended)</option>
-          <option value="rolling">Past frames only (faster start on long videos)</option></select></label>
+          <option value="offline|P1">Standard (recommended)</option>
+          <option value="offline|P3">Instructor often standing still (uses more memory)</option>
+          <option value="rolling|P1">Past frames only (needs about a minute of video to start)</option></select></label>
           <div class="note">Long videos are processed on fewer frames (at most ${me.limits.stage3_max_frames}): a one-hour lecture takes a while on our small server.</div>` : ""}
         ${kind === "board" ? '<div class="note">After the upload you can check the 4 board corners before the board is straightened.</div>' : ""}
         <label class="check"><input type="checkbox" id="ocr" ${me.ocr_available ? "" : "disabled"}>
@@ -214,7 +215,11 @@ function upload(kind, file) {
   const form = new FormData();
   form.append("file", file);
   form.append("ocr", document.getElementById("ocr").checked ? "true" : "false");
-  if (kind === "video") form.append("mask", document.getElementById("mask").value);
+  if (kind === "video") {
+    const [mask, preset] = document.getElementById("mask").value.split("|");
+    form.append("mask", mask);
+    form.append("preset", preset);
+  }
   document.getElementById("drop").classList.add("hidden");
   document.getElementById("up").classList.remove("hidden");
   document.getElementById("up-name").textContent = file.name;

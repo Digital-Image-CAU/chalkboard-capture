@@ -322,11 +322,13 @@ def create_slides(file: UploadFile, ocr: bool = Form(False), user: dict = Depend
 
 @api.post("/jobs/video")
 def create_video(file: UploadFile, ocr: bool = Form(False), mask: str = Form("offline"),
-                 user: dict = Depends(current_user)) -> dict:
+                 preset: str = Form("P1"), user: dict = Depends(current_user)) -> dict:
     if mask not in ("offline", "rolling"):
         raise HTTPException(400, "mask must be offline or rolling")
+    if preset not in ("P1", "P3"):
+        raise HTTPException(400, "preset must be P1 or P3")
     job_id, source, _ = _new_job(user, "video", file, VIDEO_TYPES, MAX_UPLOAD_MB)
-    _submit(job_id, "video", source, {"ocr": ocr, "mask": mask})
+    _submit(job_id, "video", source, {"ocr": ocr, "mask": mask, "preset": preset})
     return _public(db.job(job_id))
 
 

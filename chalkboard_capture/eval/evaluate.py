@@ -233,9 +233,12 @@ def frame_reader(video: str | Path) -> Callable[[int], tuple[int, np.ndarray]]:
 
 
 def make_mask_fn(
-    method: str, video: str | Path, step: int = 5, start: int = 0, stop: int | None = None
+    method: str, video: str | Path, step: int = 5, start: int = 0, stop: int | None = None,
+    preset: str = "P1",
 ) -> MaskFn:
     """Build a mask function by name: "rolling", "offline" (classical) or "baseline" (DeepLabV3).
+
+    `preset` chooses the OfflineInstructorMasker preset ("P1" or "P3").
 
     Raises NotImplementedError when the method is not available in this checkout.
     """
@@ -256,11 +259,16 @@ def make_mask_fn(
 
         info = io.video_info(video)
         size = processing_size(info.width, info.height)
-        # The masker reads frames up to 10 s around each target: keep 20 s of grid frames.
-        keep = int(np.ceil(2 * 10.0 * info.fps / step)) + 4
+        if preset == "P3":
+            # P3 also reads the last frame of the scene, far ahead: keep every grid frame
+            # (about 0.7 MB each at 640 x 360).
+            keep = info.frame_count // step + 4
+        else:
+            # P1 reads frames up to 10 s around each target: keep 20 s of grid frames.
+            keep = int(np.ceil(2 * 10.0 * info.fps / step)) + 4
         reader = io.GridReader(video, step=step, size=size, start=start, keep=keep)
         return offline_mask(reader, fps=info.fps, frame_count=info.frame_count, step=step,
-                            size=size, start=start, stop=stop)
+                            size=size, start=start, stop=stop, preset=preset)
     raise ValueError(f"unknown mask method {method!r}, expected one of {MASK_METHODS}")
 
 

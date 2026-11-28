@@ -104,7 +104,7 @@ def cmd_video(args: argparse.Namespace) -> None:
     from chalkboard_capture.video.pipeline import process_video
 
     method = "baseline" if args.baseline else args.mask
-    mask_fn = make_mask_fn(method, args.input, step=args.step)
+    mask_fn = make_mask_fn(method, args.input, step=args.step, preset=args.preset)
     fps = io.video_info(args.input).fps or 30.0
     keyframes = process_video(
         io.iter_frames(args.input, step=args.step), mask_fn=mask_fn, threshold=args.threshold,
@@ -161,6 +161,9 @@ def main(argv: list[str] | None = None) -> None:
                    help="instructor mask: offline = classical, looks before and after each "
                         "frame (default); rolling = classical, past frames only, needs a "
                         "warm-up; baseline = DeepLabV3 person segmentation (needs torch)")
+    p.add_argument("--preset", choices=("P1", "P3"), default="P1",
+                   help="offline mask preset: P3 keeps an instructor who stands still out of the "
+                        "board, but holds every processed frame in memory (~0.7 MB each)")
     p.add_argument("--baseline", action="store_true", help="same as --mask baseline")
     p.add_argument("--threshold", type=float, default=0.02,
                    help="minimum change between two output boards (fraction of the board)")

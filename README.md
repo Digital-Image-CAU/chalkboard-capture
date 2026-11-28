@@ -330,6 +330,8 @@ frame t ─┬─► |frame − B| > T ─────────┐
 | LectureMath `chalk_short_spring` (144 s, 720p) | 2 / 2 | at 131.8 s and 144 s, ground truth 130.4 s and 140.4 s; no instructor in front, a small arm ghost on the first |
 | AccessMath `clipA`, `clipB` (whiteboard, writing only) | 1 each | the full board, clean |
 
+Mask preset (`--preset`, and an option on the website): **P1 is the default.** On the final keyframes, P1 and P3 give the same boards on `clipA` and `clipB`; on `chalk_short_spring` P3 leaves a large ghost and loses one keyframe, on the 12 min `chalk_long_matrix_inverse` P3 is cleaner (P1 leaves a small ghost). P3 keeps every processed frame in memory (1.4 GB vs 0.7 GB on the long lecture). LectureMath's 6 ground-truth keyframes for that lecture are snapshots of a board that only fills up (no erasure); we output the complete final board, which contains all of them.
+
 Speed: about 2 min for the 144 s 720p video and 1 min 40 for 80 s of 1080p on a PC (every 5th frame), under 1 GB of memory. The offline mask reads ~20 frames around each frame: `io.GridReader` decodes the video once, in order, and keeps a sliding window of reduced frames (13–21× faster than seeking for every read, same masks).
 
 **Scenes:** the video is split at camera cuts (more than 60 % of the picture changes at once) and the accumulator is `reset()` for each scene, so two views are never mixed. Tripod recordings are one scene.

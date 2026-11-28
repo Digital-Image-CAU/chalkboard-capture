@@ -143,7 +143,8 @@ def run_video(folder: Path, video: Path, params: dict, progress: Progress, max_f
     # server has 2 cores), never below 5 (consecutive frames are nearly identical).
     step = max(5, math.ceil(info.frame_count / max_frames))
     mask = params.get("mask", "offline")
-    mask_fn = make_mask_fn(mask, video, step=step)
+    preset = params.get("preset", "P1")
+    mask_fn = make_mask_fn(mask, video, step=step, preset=preset)
     frames = _track(io.iter_frames(video, step=step), info.frame_count, progress, 0, 0.95)
     start = time.perf_counter()
     # Writing must stay 20 s on the board for its disappearance to count as an
@@ -160,5 +161,5 @@ def run_video(folder: Path, video: Path, params: dict, progress: Progress, max_f
     processed = math.ceil(info.frame_count / step)
     return {"items": items, "pdf": True, "stats": {
         "duration_s": round(info.frame_count / info.fps, 1), "resolution": f"{info.width}x{info.height}",
-        "mask": mask, "step": step, "frames_processed": processed,
+        "mask": mask if mask != "offline" else f"offline {preset}", "step": step, "frames_processed": processed,
         "seconds_per_frame": round(seconds / max(processed, 1), 3), "outputs": len(items), **stats}}

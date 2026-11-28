@@ -197,9 +197,11 @@ def test_video_job(web, tmp_path):
     job = wait(alice, r.json()["id"])
     assert job["status"] == "done", job
     assert job["items"] and job["pdf_url"]
-    assert job["stats"]["mask"] == "offline" and job["stats"]["step"] == 5
+    assert job["stats"]["mask"] == "offline P1" and job["stats"]["step"] == 5
     assert alice.post("/api/jobs/video", files={"file": ("a.mp4", b"x", "video/mp4")},
                       data={"mask": "magic"}).status_code == 400
+    assert alice.post("/api/jobs/video", files={"file": ("a.mp4", b"x", "video/mp4")},
+                      data={"preset": "P9"}).status_code == 400
 
 
 def test_dev_pages(web, tmp_path):
