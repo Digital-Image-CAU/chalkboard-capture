@@ -14,7 +14,10 @@ it holds the most content, plus the board at the end of the video. So:
 2. The most complete state since the last keyframe is kept (a copy: the
    accumulator updates its board in place).
 3. When a large part of that state's ink has disappeared, it was erased: the kept
-   state becomes a keyframe, and the current state starts the next one.
+   state becomes a keyframe, and the current state starts the next one. Once a
+   smaller part is gone (STARTED, for at least min_age / 4), the kept state no longer moves: writing over
+   the erased part lowers the loss again, but it is a new board, not more of the
+   kept one.
 4. At the end, the kept state is the last keyframe.
 
 With `min_age`, only ink that was on the board for at least `min_age` frames counts
@@ -41,6 +44,7 @@ INK_RADIUS = 4           # neighborhood radius (pixels of that copy), a few stro
 INK_CONTRAST = 0.06      # |gray - local mean| above this is ink
 ERASED = 0.2             # fraction of the kept ink gone -> it was erased
 CONTINUES = 0.05         # at most this fraction gone -> same board, more writing
+STARTED = 0.1            # this fraction gone -> an erasure started: keep the board from before it
 
 
 def _factor(shape: tuple[int, ...]) -> int:
@@ -133,6 +137,8 @@ def select_keyframes_known(
     last_ink: np.ndarray | None = None   # ink of the last emitted keyframe
     kept: _State | None = None           # most complete state since that keyframe
     erasing = False                      # after an erasure, until the board fills again
+    started = False                      # part of the kept board was erased since
+    above: int | None = None             # first index of the current run with lost >= STARTED
     ref: np.ndarray | None = None        # old writing seen since the last keyframe
 
     def emit(state: _State, final: bool = False) -> None:
@@ -168,6 +174,7 @@ def select_keyframes_known(
             if kept is not None:
                 emit(kept)
             kept, ref = _State.of(index, board, known, ink), old.copy()
+            started, above = False, None
             continue
         if erasing:
             # Follow the board down while the erasure goes on, so the next keyframe
@@ -186,14 +193,23 @@ def select_keyframes_known(
             # Erasure: the kept state is the last board before it started.
             emit(kept)
             kept, ref = _State.of(index, board, known, ink), old.copy()
-            erasing = True
-        elif lost <= CONTINUES:
+            erasing, started, above = True, False, None
+        elif lost >= STARTED:
+            # Part of the board was erased, maybe not enough for ERASED. Writing over
+            # the erased part brings the loss down again; that is not the same
+            # board as the kept one, so the kept one stays until the next erasure.
+            # A ghost leaving can reach STARTED for a moment; an erasure stays.
+            above = index if above is None else above
+            started = started or index - above >= min_age // 4
+        elif lost <= CONTINUES and not started:
             # No old writing lost (more writing, or only a ghost that went away):
             # the latest board is the best picture so far.
             kept = _State.of(index, board, known, ink)
         # Otherwise an erasure may be starting: keep the board from before it.
+        if lost < STARTED:
+            above = None
     if kept is not None:
-        if last is not None and last[0] != kept.index and last[4] > CONTINUES and not erasing:
+        if last is not None and last[0] != kept.index and (last[4] > CONTINUES or started) and not erasing:
             # The video ends during a partial erasure (some old writing gone, maybe
             # new writing): the board before it and the final board both matter.
             emit(kept)

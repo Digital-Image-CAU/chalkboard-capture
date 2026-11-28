@@ -321,6 +321,7 @@ frame t ─┬─► |frame − B| > T ─────────┐
 | Ink map | On a ~320 px wide copy, a pixel is ink when it differs from its neighborhood mean: chalk or marker, the polarity does not matter. Never-seen pixels (`known` False) are ignored, so the board appearing as the instructor moves is not a change. |
 | Keep the fullest state | A copy of the most complete board since the last keyframe (the accumulator updates its board in place). |
 | Erasure | When ≥ 20 % of that state's ink is gone, it becomes a keyframe. Erasing is gradual, so the loss is measured against the fullest state, not the previous frame. |
+| Partial erasure | When ≥ 10 % is gone for 5 s (a quarter of `--min-age`), an erasure has started: the kept state stays the board from before it, even if new writing over the erased part brings the loss back down. If no full erasure follows, that board and the final board are both output. |
 | Old writing only (`--min-age 20`) | Only ink that stayed ≥ 20 s counts as erased. When the mask misses an instructor standing still, they are copied onto the board ("ghost"); the ghost leaving must not look like an erasure. |
 | End of video | The last board is the last keyframe; if the video ends during a partial erasure, the board before it is output too. A keyframe within `--threshold` of the previous one is not repeated. |
 
@@ -329,6 +330,7 @@ frame t ─┬─► |frame − B| > T ─────────┐
 | Synthetic `lecture` (true masks) | 2 / 2 | full board and board after erasure, within 0.06 % of the true boards |
 | LectureMath `chalk_short_spring` (144 s, 720p) | 2 / 2 | at 131.8 s and 144 s, ground truth 130.4 s and 140.4 s; no instructor in front, a small arm ghost on the first |
 | AccessMath `clipA`, `clipB` (whiteboard, writing only) | 1 each | the full board, clean |
+| AccessMath `lecture_01_part_3` (9.5 min, whiteboard) | 2 | at 4:40, just before a partial erasure, and the final board at 9:25 (same with `--step 5` and `--step 15`). The first already shows the eraser's first stroke (blank patch bottom left): it is under 5 % of the board, not yet distinguishable from noise. |
 
 Mask preset (`--preset`, and an option on the website): **P1 is the default.** On the final keyframes, P1 and P3 give the same boards on `clipA` and `clipB`; on `chalk_short_spring` P3 leaves a large ghost and loses one keyframe, on the 12 min `chalk_long_matrix_inverse` P3 is cleaner (P1 leaves a small ghost). P3 keeps every processed frame in memory (1.4 GB vs 0.7 GB on the long lecture). LectureMath's 6 ground-truth keyframes for that lecture are snapshots of a board that only fills up (no erasure); we output the complete final board, which contains all of them.
 

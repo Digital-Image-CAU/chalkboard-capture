@@ -195,3 +195,17 @@ def test_partial_erasure_at_the_end_gives_both_boards():
 def test_min_age_must_be_positive():
     with pytest.raises(ValueError):
         select_keyframes([], min_age=-1)
+
+
+def test_writing_over_a_partial_erasure_keeps_the_board_from_before_it():
+    # 12 lines; 2 are erased (17 %: less than ERASED), then other writing goes over
+    # most of the same place, so little of the old ink is still missing at the end.
+    full = board(12)
+    erased = board(12, start=2)
+    rewritten = erased.copy()
+    for k in (0, 1):
+        rewritten[10 + 12 * k:12 + 12 * k, 20:250] = CHALK
+    states = [(i * 10, full) for i in range(5)] + [(50, erased), (60, erased), (70, rewritten), (80, rewritten)]
+    keyframes = select_keyframes(states)
+    assert [i for i, _ in keyframes] == [40, 80]
+    np.testing.assert_array_equal(keyframes[0][1], full)
