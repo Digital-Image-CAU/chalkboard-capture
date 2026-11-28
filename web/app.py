@@ -62,11 +62,21 @@ db.interrupt_unfinished()
 
 
 def _seed_dev_accounts() -> None:
+    """Create the dev accounts. A bad DEV_ACCOUNTS entry is reported, never fatal."""
+    from web.db import MIN_PASSWORD
+
     given = {}
     for pair in os.environ.get("DEV_ACCOUNTS", "").split(","):
-        if ":" in pair:
-            name, password = pair.split(":", 1)
-            given[name.strip().lower()] = password.strip()
+        if ":" not in pair:
+            continue
+        name, password = (part.strip() for part in pair.split(":", 1))
+        name = name.lower()
+        if name not in DEV_USERS:
+            print(f"DEV_ACCOUNTS: '{name}' is not a dev account ({', '.join(DEV_USERS)}), ignored")
+        elif len(password) < MIN_PASSWORD:
+            print(f"DEV_ACCOUNTS: the password of '{name}' is shorter than {MIN_PASSWORD} characters, ignored")
+        else:
+            given[name] = password
     generated = []
     for name in DEV_USERS:
         exists = db.one("SELECT 1 FROM users WHERE username = ?", (name,))
@@ -85,7 +95,7 @@ def _seed_dev_accounts() -> None:
         with path.open("a") as f:
             f.write("\n".join(generated) + "\n")
         path.chmod(0o600)
-        print(f"dev accounts created, passwords in {path}")
+        print(f"dev accounts without a valid DEV_ACCOUNTS password: generated, written to {path}")
 
 
 _seed_dev_accounts()

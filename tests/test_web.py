@@ -228,3 +228,17 @@ def test_restart_marks_unfinished_jobs(web, tmp_path, monkeypatch):
     job = module.db.job("abc123")
     assert job["status"] == "error" and "restart" in job["message"]
     assert alice is not None
+
+
+def test_bad_dev_passwords_do_not_stop_the_server(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DEV_ACCOUNTS", "livo:abcd,jiwon:long-enough-1,stranger:password-x")
+    import web.app
+
+    module = importlib.reload(web.app)  # must not raise
+    out = capsys.readouterr().out
+    assert "'livo' is shorter" in out and "'stranger' is not a dev account" in out
+    c = client(module)
+    assert c.post("/api/auth/login", json={"username": "jiwon", "password": "long-enough-1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": "livo", "password": "abcd"}).status_code == 400
+    assert "livo:" in (tmp_path / "dev_accounts.txt").read_text()  # got a generated one
